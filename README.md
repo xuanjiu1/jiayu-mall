@@ -244,7 +244,12 @@
 │   │   ├── notify.sh       # 切换日志：RTO 的证据
 │   │   ├── upstream.conf   # 双机 upstream（两台 app 互为备份）
 │   │   └── docker-compose.ha.yml
-│   └── jiayu.service     # systemd 单元（裸机部署）
+│   ├── nginx/              # 入口层独立编排（nginx 不再写在应用编排里）
+│   │   ├── docker-compose.yml
+│   │   └── .env.example    # HTTP_PORT / UPSTREAM_FILE
+│   ├── mysql/              # MySQL 独立编排 + 角色配置
+│   ├── redis/              # Redis 独立编排（数据节点 / 从节点 / 哨兵）
+│   └── jiayu.service       # systemd 单元（裸机部署）
 ├── .github/workflows/ci.yml # GitHub CI：提交规范 + 六层验证 + 多实例
 ├── .gitlab-ci.yml          # GitLab CI：同上（e2e 独立 job）
 ├── CONTRIBUTING.md         # 分支模型、提交规范、MR 流程、发版与回滚
@@ -846,7 +851,14 @@ Nginx 侧把 `deploy/upstream.conf` 里的 `server app:3000;` 改成 `server 127
 yum install -y keepalived curl
 cp deploy/ha/keepalived-master.conf /etc/keepalived/keepalived.conf   # 台 2 用 backup.conf
 export PRIVATE_IP=192.168.1.11
-docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml up -d
+
+# 应用（连外部 MySQL/Redis，跳过编排内置的两个避免端口冲突）
+docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
+               -f deploy/ha/docker-compose.app.yml up -d --no-deps app
+
+# 入口层（独立编排，80 端口接 HaVip 流量）
+cd deploy/nginx && docker compose up -d && cd -
+
 systemctl enable --now keepalived
 ```
 

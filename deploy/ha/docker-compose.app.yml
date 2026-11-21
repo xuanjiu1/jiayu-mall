@@ -9,7 +9,8 @@
 #   docker compose -f docker-compose.yml \
 #                  -f deploy/ha/docker-compose.ha.yml \
 #                  -f deploy/ha/docker-compose.app.yml \
-#                  up -d --no-deps app nginx
+#                  up -d --no-deps app
+# 入口层另起：cd deploy/nginx && docker compose up -d
 #
 #   --no-deps = 不启动 app 依赖的服务（mysql / redis），否则端口冲突
 #

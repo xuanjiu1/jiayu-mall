@@ -181,7 +181,8 @@ docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
 
 # 启动（--no-deps 必加：跳过编排里自带的 mysql/redis，否则端口冲突）
 docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
-  -f deploy/ha/docker-compose.app.yml up -d --no-deps app nginx
+  -f deploy/ha/docker-compose.app.yml up -d --no-deps app
+  # 入口层另起：cd deploy/nginx && docker compose up -d
 ```
 
 ### 5.3 发布后四项验证（缺一不可）
@@ -204,7 +205,8 @@ grep -E 'topology|nodes' <<< "$(curl -s http://127.0.0.1/api/health/ready)"
 
 ```bash
 # 代码回滚
-git reset --hard <上一个 tag> && docker compose ... up -d --no-deps app nginx
+git reset --hard <上一个 tag> && docker compose ... up -d --no-deps app
+# 入口层另起：cd deploy/nginx && docker compose up -d
 
 # 全套回滚（保留数据）
 docker compose -f ... down        # 只删容器，/data 与 volume 不动

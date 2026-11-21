@@ -82,7 +82,8 @@ cp deploy/ha/env.ha.example .env
 
 # ④ 建表 + 种子（首次启动自动完成，无需手工导数据）
 docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
-  -f deploy/ha/docker-compose.app.yml up -d --no-deps app nginx
+  -f deploy/ha/docker-compose.app.yml up -d --no-deps app
+  # 入口层另起：cd deploy/nginx && docker compose up -d
 
 # ⑤ 验证
 curl -s http://<内网IP>:3000/api/health/ready

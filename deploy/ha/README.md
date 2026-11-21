@@ -312,7 +312,8 @@ journalctl -u keepalived --since '-2min' --no-pager | grep -iE 'FAULT|MASTER|pri
 docker compose -f docker-compose.yml \
                -f deploy/ha/docker-compose.ha.yml \
                -f deploy/ha/docker-compose.app.yml \
-               up -d --no-deps app nginx
+               up -d --no-deps app
+               # 入口层另起：cd deploy/nginx && docker compose up -d
 ```
 
 三个文件的分工：
@@ -360,7 +361,8 @@ docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml -f deplo
   build app
 
 docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml -f deploy/ha/docker-compose.app.yml \
-  up -d --no-deps app nginx
+  up -d --no-deps app
+  # 入口层另起：cd deploy/nginx && docker compose up -d
 ```
 
 ### 11.5 验证

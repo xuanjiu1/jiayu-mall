@@ -228,5 +228,36 @@ services:
 | 入口层由运维管、应用由开发管 | **拆**，目录即职责边界 |
 | 入口要独立发版（换证书不停应用） | **拆** |
 
-本项目的判断：**暂不拆**。目前 nginx 只做「80 → 两台 app」的转发，配置稳定；
-上 HTTPS 或引入多站点时再拆，收益才明显。这个取舍写在这里，比默默绑在一起更清楚。
+### 本项目的实际做法：**已拆分**
+
+```yaml
+# deploy/nginx/docker-compose.yml
+name: jiayu-nginx
+services:
+  nginx:
+    container_name: nginx
+    ports: ["${HTTP_PORT:-80}:80"]
+    volumes:
+      - ../nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../${UPSTREAM_FILE:-ha/upstream.conf}:/etc/nginx/conf.d/00-upstream.conf:ro
+networks:
+  default: { name: jiayu_default, external: true }
+```
+
+两个设计细节值得记：
+
+| 细节 | 为什么 |
+|---|---|
+| `UPSTREAM_FILE` 变量选择 upstream 文件 | 双机用 `ha/upstream.conf`（内网 IP），单机用 `upstream.conf`（容器名），**一份编排两种形态** |
+| 默认网络指向 `jiayu_default`（external） | 单机形态要靠应用网络解析 `app`；双机形态用 IP，这个网络只是摆设 |
+
+启动顺序因此变成两步（先应用、后入口）：
+
+```bash
+docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
+  -f deploy/ha/docker-compose.app.yml up -d --no-deps app
+cd deploy/nginx && docker compose up -d
+```
+
+代价要说清楚：**多一条命令、且有启动顺序依赖**（入口后起）。
+收益是入口层可以独立发版——换证书、加域名、调限流都不动应用编排。

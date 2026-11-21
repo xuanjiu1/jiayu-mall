@@ -29,7 +29,8 @@ console.log('\n部署配置自检\n');
 /* ------------------------------ 文件存在性 ------------------------------ */
 console.log('[文件]');
 for (const f of ['Dockerfile', '.dockerignore', 'docker-compose.yml', 'deploy/nginx.conf',
-                 'deploy/upstream.conf', 'deploy/jiayu.service', '.env.example', 'package-lock.json']) {
+                 'deploy/upstream.conf', 'deploy/nginx/docker-compose.yml', 'deploy/nginx/.env.example',
+                 'deploy/jiayu.service', '.env.example', 'package-lock.json']) {
   check(`${f} 存在`, exists(f));
 }
 
@@ -73,9 +74,11 @@ console.log('\n[compose]');
 
 const dPort = (dockerfile.match(/PORT=(\d+)/) || [])[1];
 const services = [...compose.matchAll(/^ {2}([a-z][\w-]*):$/gm)].map(m => m[1]);
-for (const s of ['mysql', 'redis', 'app', 'nginx']) {
+for (const s of ['mysql', 'redis', 'app']) {
   check(`存在 ${s} 服务`, services.includes(s), services.join(', '));
 }
+// 入口层已拆为独立编排，应用编排里不该再有 nginx
+check('入口层不在应用编排中（已拆分）', !services.includes('nginx'), services.join(', '));
 
 /** 取出某个服务的配置块（用行扫描，正则容易被嵌套缩进坑到） */
 function serviceBlock(name) {
@@ -127,13 +130,19 @@ check('nginx upstream 指向 compose 中的服务', services.includes(upstreamSe
   `${upstreamServer[1]} ∈ [${services.join(', ')}]`);
 check('nginx 反代端口 = 应用端口', upstreamServer[2] === dPort, `${upstreamServer[2]} vs ${dPort}`);
 
-const nginxMount = (compose.match(/- (\.\/deploy\/nginx\.conf):([^:\s]+):ro/) || []);
-check('nginx.conf 已挂载', !!nginxMount[1], nginxMount[1] || '未挂载');
+const nginxCompose = read('deploy/nginx/docker-compose.yml');
+check('入口层独立编排含 nginx 服务', /^ {2}nginx:$/m.test(nginxCompose));
+
+const nginxMount = (nginxCompose.match(/- (\.\.\/nginx\.conf):([^:\s]+):ro/) || []);
+check('入口层挂载 nginx.conf', !!nginxMount[1], nginxMount[1] || '未挂载');
 check('nginx.conf 挂载到 conf.d', (nginxMount[2] || '').includes('/etc/nginx/conf.d/'));
 
-const upstreamMount = (compose.match(/- (\.\/deploy\/upstream\.conf):([^:\s]+):ro/) || []);
-check('upstream 单独挂载且排在 nginx.conf 之前', !!upstreamMount[1] && /00-/.test(upstreamMount[2] || ''),
-  upstreamMount[2] || '未挂载（conf.d 按文件名顺序加载，upstream 必须先定义）');
+// upstream 由变量选择：双机用 ha/upstream.conf，单机用 upstream.conf
+const upstreamMount = (nginxCompose.match(/\$\{UPSTREAM_FILE[^}]*\}[^:]*:([^:\s]+):ro/) || []);
+check('upstream 单独挂载且排在 nginx.conf 之前', !!upstreamMount[1] && /00-/.test(upstreamMount[1] || ''),
+  upstreamMount[1] || '未挂载（conf.d 按文件名顺序加载，upstream 必须先定义）');
+check('入口层 upstream 可切换（双机/单机）',
+  /UPSTREAM_FILE/.test(nginxCompose) && /UPSTREAM_FILE/.test(read('deploy/nginx/.env.example')));
 check('单机 upstream 里不再写死端口魔法数', upstreamServer[2] === String(dPort));
 
 /* -------------------------------- 限流 -------------------------------- */

@@ -1,28 +1,22 @@
-# 佳屿商城 · 双机 HA 的 compose 覆盖层
+# 佳屿商城 · 双机 HA 的应用覆盖层
 #
 # 每台机器都跑同一份，只是 PRIVATE_IP 不同：
-#   export PRIVATE_IP=10.0.0.11        # 台 1（10.0.0.12 就是台 2）
-#   docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml up -d
+#   docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
+#                  -f deploy/ha/docker-compose.app.yml up -d --no-deps app
 #
-# 只改两件事：
-#   1. app 的 3000 端口绑到「本机内网 IP」，不绑 0.0.0.0。
-#      因为对端 nginx 需要代理本机 app；绑 0.0.0.0 会连公网一起暴露，
-#      而 3000 端口没有任何鉴权，绝不能对公网开。
-#   2. nginx 的 upstream 换成双机版（同一容器路径，覆盖上面的单机版）。
+# 本文件只做一件事：把 app 的 3000 端口绑到「本机内网 IP」，不绑 0.0.0.0。
+#   因为对端 nginx 需要代理本机 app；绑 0.0.0.0 会连公网一起暴露，
+#   而 3000 端口没有任何鉴权，绝不能对公网开。
 #
-# nginx 的 80 端口仍映射 0.0.0.0:80 —— 这是**故意**的：
-#   HaVip 由阿里云平台映射到当前主实例，流量落到宿主 eth0 后，
-#   docker-proxy 监听所有地址，所以 HaVip:80 的流量会自然进到容器，不需要额外配置。
-#   公网访问走的是「HaVip 绑定的 EIP」，nginx 侧不用感知 EIP 的存在。
+# 入口层（nginx）是**独立编排**：deploy/nginx/docker-compose.yml
+#   - 80 端口绑 0.0.0.0 是故意的：HaVip 由平台映射到当前主实例，
+#     流量落到宿主 eth0 后 docker-proxy 监听所有地址，自然进到容器。
+#   - upstream 用 deploy/ha/upstream.conf（两台内网 IP），由入口层挂载。
 #
-# MySQL / Redis 不在这个 compose 里：它们要在「台 3 主 + 台 1/2 从」上跑，
-# 见 deploy/mysql/README.md（主从）与 deploy/redis/README.md（三主三从）。
+# MySQL / Redis 也不在这里：它们跑在宿主机上「台 3 主 + 台 1/2 从」，
+# 见 deploy/mysql/README.md、deploy/redis/README.md。
 
 services:
   app:
     ports:
-      - "${PRIVATE_IP:?请先 export PRIVATE_IP=本机内网 IP}:3000:3000"
-
-  nginx:
-    volumes:
-      - ./deploy/ha/upstream.conf:/etc/nginx/conf.d/00-upstream.conf:ro
+      - "${PRIVATE_IP:?请先在 .env 设置本机内网 IP}:3000:3000"
