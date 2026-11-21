@@ -1,0 +1,50 @@
+# 佳屿商城 · 应用层覆盖（双机 + 外部 MySQL / Redis）
+#
+# 为什么需要这个文件：
+#   docker-compose.yml 里的 app 连的是「compose 内置的 mysql / redis 容器」，
+#   而本项目的数据库和缓存跑在宿主机上（MySQL 主从在 3306、Redis 哨兵在 26379）。
+#   直接 up 会把内置的 mysql/redis 也拉起来 → 端口冲突。
+#
+# 用法（三个文件叠加，必须带 --no-deps）：
+#   docker compose -f docker-compose.yml \
+#                  -f deploy/ha/docker-compose.ha.yml \
+#                  -f deploy/ha/docker-compose.app.yml \
+#                  up -d --no-deps app nginx
+#
+#   --no-deps = 不启动 app 依赖的服务（mysql / redis），否则端口冲突
+#
+# 两台机器的唯一差异是 MYSQL_READ_HOSTS（各连自己的从库），写在各自的 .env 里。
+
+services:
+  app:
+    volumes:
+      # 晒图落在容器的 public/uploads/reviews 下，必须挂出来：
+      #   不挂 → docker compose down 或重建镜像时图全丢
+      #   挂出来 → 重启/重建都还在宿主机 /data/uploads
+      # 注意：两台机器各自一份，互不同步（双机无共享存储时的已知限制，
+      #       生产应改为对象存储或 NFS，见 README「已知限制」）
+      - /data/uploads:/app/public/uploads
+
+    environment:
+      # ---------- 数据库：写走台 3 主库，读走本机从库 ----------
+      MYSQL_HOST: 172.25.133.218
+      MYSQL_READ_HOSTS: ${MYSQL_READ_HOSTS:?请在 .env 里设置本机从库地址，如 172.25.133.216:3306}
+      MYSQL_READ_USER: jiayu_ro
+      MYSQL_READ_PASSWORD: ${MYSQL_READ_PASSWORD:?请在 .env 里设置只读账号密码}
+      MYSQL_READ_POOL: 10
+      MYSQL_READ_COOLDOWN_MS: 5000
+
+      # ---------- 缓存：哨兵模式 ----------
+      CACHE_DRIVER: redis
+      # 哨兵模式下 REDIS_URL 不生效，显式置空，避免有人以为连的是单机
+      REDIS_URL: ""
+      REDIS_SENTINELS: 172.25.133.216:26379,172.25.133.217:26379,172.25.133.218:26379
+      REDIS_SENTINEL_NAME: mall-master
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 里设置数据节点密码}
+      REDIS_SENTINEL_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_PREFIX: "jy:"
+
+      # ---------- 其他 ----------
+      # 生产默认 0：验证码只写日志、不回传前端（否则任何人可拿到他人验证码登录）
+      # 答辩演示需要前端直接显示时，在 .env 里加一行 SMS_ECHO=1 并重启 app，演示完删掉
+      SMS_ECHO: ${SMS_ECHO:-0}

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Git 用 sh 执行 hook（Windows 下是 Git 自带的 sh）。
+# 真正的校验逻辑放在同目录的 .js 里：一套代码在 Windows / Linux / macOS 都能跑，
+# 不用为三种 shell 各写一遍。
+exec node "$(dirname "$0")/commit-msg.js" "$1"

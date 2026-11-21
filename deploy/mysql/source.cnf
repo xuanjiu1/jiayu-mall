@@ -1,0 +1,29 @@
+# 台 3 · MySQL 8.4 主库
+#
+# 挂载方式（见 README）：
+#   -v /root/jiayu/deploy/mysql/source.cnf:/etc/mysql/conf.d/zz-ha.cnf:ro
+# zz- 前缀保证排在镜像自带的 my.cnf 之后加载，否则会被它覆盖。
+#
+# 三个必须改的地方：
+#   server-id     三台机器必须不同（台 3 = 13）
+#   gtid_mode     开 GTID 之后从库才能用 SOURCE_AUTO_POSITION 自动定位，
+#                 不用记 binlog 文件名和位点，主从切换时少一半手工步骤
+#   binlog 保留期  默认 30 天对演示够用；如果从库经常停机超过这个时间，
+#                 回来会因 binlog 被 purge 直接断掉，需要重建从库
+
+[mysqld]
+server-id = 13
+
+# ---- 复制 ----
+log_bin = mysql-bin
+binlog_format = ROW
+gtid_mode = ON
+enforce_gtid_consistency = ON
+binlog_expire_logs_seconds = 604800
+
+# ---- 基础 ----
+# 实例数 × MYSQL_POOL ≤ max_connections，两台 app 各 10 连接，余量足够
+max_connections = 200
+skip_name_resolve = ON
+character-set-server = utf8mb4
+collation-server = utf8mb4_0900_ai_ci

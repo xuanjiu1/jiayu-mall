@@ -1,0 +1,61 @@
+# 佳屿商城 · MySQL 单机编排（一套文件，三台共用）
+#
+# 设计要点：
+#   1. 三台跑的是**同一份文件**，差异全在 .env：ROLE（source/replica）、SERVER_ID、PRIVATE_IP
+#   2. 端口只绑本机内网 IP —— 不绑 0.0.0.0，避免"靠安全组兜底"
+#   3. container_name 固定为 mysql，和之前手工 docker run 的容器同名，
+#      所以 `docker exec mysql ...` 这类既有命令不用改
+#
+# 用法（在 deploy/mysql 目录下，或 -f 指定绝对路径）：
+#   cp .env.example .env && vi .env      # 填本机的 ROLE / SERVER_ID / IP / 密码
+#   docker compose up -d
+#   docker compose logs -f mysql
+#
+# 三台的 .env 差异：
+#   node3  172.25.133.218  ROLE=source   SERVER_ID=13
+#   node1  172.25.133.216  ROLE=replica  SERVER_ID=11
+#   node2  172.25.133.217  ROLE=replica  SERVER_ID=12
+
+name: jiayu-mysql
+
+services:
+  mysql:
+    image: mysql:8.4                  # 生产建议固定到 mysql:8.4.3，避免浮动 tag
+    container_name: mysql
+    restart: always
+
+    # server-id 必须三台不同，且「命令行优先级高于配置文件」，
+    # 所以这里用变量覆盖，而不是给三台各写一份 cnf。
+    command:
+      - --server-id=${SERVER_ID:?请在 .env 设置 SERVER_ID（主 13 / 从 11、12）}
+
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 设置 root 密码}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-jiayu}
+      TZ: Asia/Shanghai
+
+    ports:
+      # 只绑内网 IP：公网 3306 不可达，不依赖安全组规则
+      - "${PRIVATE_IP:?请在 .env 设置本机内网 IP}:3306:3306"
+
+    volumes:
+      # 数据放宿主机：容器删了/重建了，数据还在
+      - /data/mysql:/var/lib/mysql
+      # 角色配置来自仓库：改配置 = 改 Git，不是登服务器手改
+      - ./${ROLE:?请在 .env 设置 ROLE=source 或 replica}.cnf:/etc/mysql/conf.d/zz-ha.cnf:ro
+
+    mem_limit: 1g
+    # 停止时给它 30 秒把脏页刷干净，避免每次重启都做崩溃恢复
+    stop_grace_period: 30s
+
+    healthcheck:
+      # $$ 是 compose 的转义写法，容器内看到的是 $MYSQL_ROOT_PASSWORD
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }

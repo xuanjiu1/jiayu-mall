@@ -1,0 +1,52 @@
+# 佳屿商城 · Redis 哨兵（三台各一个）
+#
+# 设计要点：
+#   1. 用 `redis-sentinel` 启动，**不要用 `redis-server xxx --sentinel`**
+#      官方 entrypoint 只在首参为 redis-server 时才降权到 redis(999) 用户，
+#      而挂进来的目录属于 root → 哨兵改写配置时报
+#      "Sentinel config file is not writable: Permission denied" 并反复重启
+#   2. 配置来自 Git，运行状态留在 /data：
+#      首次启动 copy 一份到 /etc/redis，之后哨兵自己重写那份（记录 myid、
+#      发现的哨兵、切换后的新主）。这样既不弄脏仓库，重启也不丢状态。
+#      想彻底重置哨兵：删掉 /data/redis/sentinel/sentinel.conf 再 up。
+#
+# 用法（三台相同）：
+#   docker compose -f docker-compose.sentinel.yml up -d
+
+name: jiayu-sentinel
+
+services:
+  sentinel:
+    image: redis:7.4-alpine
+    container_name: sentinel
+    restart: always
+    network_mode: host
+
+    command:
+      - sh
+      - -c
+      - |
+        [ -f /etc/redis/sentinel.conf ] || cp /cfg/sentinel.conf /etc/redis/sentinel.conf
+        exec redis-sentinel /etc/redis/sentinel.conf
+
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?请在 .env 设置 REDIS_PASSWORD}
+
+    volumes:
+      # 只读挂载仓库里的模板：它只是"首次启动的种子"
+      - ./sentinel.conf:/cfg/sentinel.conf:ro
+      # 可写目录：哨兵运行时状态写在这里（不要指向仓库目录，否则 git status 永远是脏的）
+      - /data/redis/sentinel:/etc/redis
+
+    mem_limit: 128m
+
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 26379 ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

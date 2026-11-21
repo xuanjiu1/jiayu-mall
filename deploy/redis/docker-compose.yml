@@ -1,0 +1,50 @@
+# 佳屿商城 · Redis 数据节点（主）
+#
+# 为什么必须 network_mode: host：
+#   哨兵模式要求客户端能直连「数据节点的真实地址」。桥接网络里容器端口虽然能发布，
+#   但从节点上 REPLICAOF / 哨兵获取的地址会变成容器内网 IP，客户端连不上。
+#   host 网络下容器与宿主共用栈，6379 就是宿主机的 6379，地址始终正确。
+#
+# 用法：
+#   cp .env.example .env && vi .env
+#   docker compose up -d                                  # 主节点（默认）
+#   docker compose -f docker-compose.yml -f docker-compose.replica.yml up -d   # 从节点
+
+name: jiayu-redis
+
+services:
+  redis:
+    image: redis:7.4-alpine            # 固定到小版本；生产建议固定到补丁版本
+    container_name: redis
+    restart: always
+    network_mode: host
+
+    command:
+      - redis-server
+      - /usr/local/etc/redis/redis.conf
+      - --port
+      - "6379"
+
+    environment:
+      # redis-cli 会自动读它，健康检查和手工排查都不用再带 -a
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?请在 .env 设置 REDIS_PASSWORD}
+
+    volumes:
+      # 配置来自仓库（含 requirepass / maxmemory / appendonly）
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+      # 数据（AOF + dump）放宿主机
+      - /data/redis/data:/data
+
+    mem_limit: 1g
+    stop_grace_period: 30s
+
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 6379 ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }

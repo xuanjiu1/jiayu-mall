@@ -1,0 +1,24 @@
+# 换行符策略：仓库里统一存 LF
+#
+# 为什么必须显式声明：
+#   Windows 默认 core.autocrlf=true，提交时会把 LF 转成 CRLF 存进仓库。
+#   这份代码里有 Dockerfile、nginx.conf、CI 的 shell 脚本块 ——
+#   带着 \r 进 Linux 容器，构建会报 "\r: command not found"，
+#   而且本地完全复现不出来（本地文件本来就是 CRLF）。
+#
+# 注意：模式与属性之间必须用空格分隔在同一行，
+#      把 "*" 单独写一行会让 Git 把下一行当成新模式，整份文件直接失效。
+* text=auto eol=lf
+
+# 二进制资源不要参与换行转换，否则文件会被改坏
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+
+# Windows 批处理必须保持 CRLF，否则 cmd 解析会出问题
+*.bat text eol=crlf
+*.cmd text eol=crlf

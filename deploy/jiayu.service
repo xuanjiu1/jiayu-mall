@@ -1,0 +1,57 @@
+# 佳屿商城 · systemd 服务单元（不用 Docker 的裸机部署）
+#
+# 安装：
+#   sudo cp deploy/jiayu.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now jiayu
+#
+# 查看状态 / 日志：
+#   systemctl status jiayu
+#   journalctl -u jiayu -f
+
+[Unit]
+Description=Jiayu Mall (佳屿商城)
+Documentation=file:/opt/jiayu/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/jiayu
+
+# 生产密钥放独立文件，权限设成 600，不要写在命令行里（ps 能看到）
+EnvironmentFile=/etc/jiayu.env
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=CACHE_DRIVER=redis
+
+# node 直接起，SIGTERM 才能传到进程，优雅退出才生效
+ExecStart=/usr/bin/node server/index.js
+
+# 异常退出自动拉起
+Restart=always
+RestartSec=3
+
+# 停止时给 15 秒把在途请求跑完（应用内部超时是 10 秒）
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# 日志走 journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=jiayu
+
+# ---------- 加固 ----------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/jiayu
+
+# 资源上限：SQLite 单机场景够用，也防止异常时吃满机器
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

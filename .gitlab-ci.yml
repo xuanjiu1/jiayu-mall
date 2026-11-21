@@ -1,0 +1,202 @@
+# GitLab CI：与 .github/workflows/ci.yml 等价的一套流水线
+#
+# 为什么两套都留着：
+#   项目可能先放在私人 GitLab，以后同步到 GitHub（或反过来）。
+#   两边本质只有三步——装依赖 → 起服务等 /api/health/ready → npm run verify，
+#   所以不抽公共层，各自写清楚反而好维护。
+#
+# 前置条件：
+#   Runner 必须是 docker executor（services 才能起 MySQL/Redis 容器）。
+#   共享 Runner 默认满足；自建 Runner 记得在 config.toml 里配 [runners.docker]。
+#
+# 说明：
+#   · 建表与种子（含 9 个商家账号）由 server/db/init.js 在启动时幂等完成，不需要 migrate 步骤
+#   · e2e 需要浏览器，node 镜像里没有，所以拆成独立 job 单独装 chromium
+#   · services 容器"启动"不等于"可连接"，两个 job 都自己轮询等就绪
+
+stages:
+  - lint
+  - verify
+  - acceptance
+
+# 只在 MR、主干 push、网页手动触发和定时任务时跑，避免每个 feature 分支都占 Runner
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
+variables:
+  # services 的 alias 会被解析成容器网络内的主机名
+  MYSQL_HOST: mysql
+  MYSQL_PORT: "3306"
+  MYSQL_USER: jiayu
+  MYSQL_PASSWORD: jiayu_dev_pwd
+  MYSQL_DATABASE: jiayu
+  CACHE_DRIVER: redis
+  REDIS_URL: redis://redis:6379
+  # CI 专用临时密钥，不涉及任何真实环境
+  MALL_SECRET: gitlab-ci-only-secret-not-for-production
+  NODE_ENV: test
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+
+# ------------------------- 提交信息规范（最先跑，30 秒内出结果） -------------------------
+# 放在所有测试之前：如果提交信息不合规，没必要花 5 分钟跑完整验证再告诉你。
+commit_lint:
+  image: node:22-bookworm
+  stage: lint
+  # 浅克隆只有最后一个提交，算不出「分支上所有提交」的范围，必须拉完整历史
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      if [ -n "$CI_MERGE_REQUEST_IID" ]; then
+        TARGET="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-$CI_DEFAULT_BRANCH}"
+        RANGE="origin/${TARGET}..HEAD"
+      else
+        # 主干 push（含 MR 合并后的那条）：只看最新一条
+        RANGE="HEAD~1..HEAD"
+      fi
+      echo "检查范围：$RANGE"
+      COMMIT_RANGE="$RANGE" node scripts/check-commit.js
+
+# ---------------------------- 六层验证（不含 e2e） ----------------------------
+verify:
+  image: node:22-bookworm
+  stage: verify
+  services:
+    - name: mysql:8.4
+      alias: mysql
+      variables:
+        MYSQL_ROOT_PASSWORD: root_pwd
+        MYSQL_DATABASE: jiayu
+        MYSQL_USER: jiayu
+        MYSQL_PASSWORD: jiayu_dev_pwd
+    - name: redis:7
+      alias: redis
+  cache:
+    key:
+      files:
+        - package-lock.json
+      prefix: node22
+    paths:
+      - .npm/
+  script:
+    - npm ci
+    # 容器起来了不代表能连，必须轮询等它真正接受连接
+    - apt-get update -qq && apt-get install -y -qq default-mysql-client curl > /dev/null
+    - |
+      for i in $(seq 1 60); do
+        if mysqladmin ping -h mysql -uroot -proot_pwd --silent > /dev/null 2>&1; then
+          echo "MySQL 就绪（第 ${i} 次探测）"; break
+        fi
+        sleep 2
+      done
+    - |
+      for i in $(seq 1 30); do
+        if node -e "const{createClient}=require('redis');const c=createClient({url:process.env.REDIS_URL,RESP:2});c.connect().then(()=>c.ping()).then(()=>{c.quit();process.exit(0)}).catch(()=>process.exit(1))" > /dev/null 2>&1; then
+          echo "Redis 就绪"; break
+        fi
+        sleep 2
+      done
+    - node server/index.js > server.log 2>&1 &
+    - |
+      for i in $(seq 1 60); do
+        if curl -sf http://127.0.0.1:3000/api/health/ready > /dev/null; then
+          echo "服务已就绪（第 ${i} 秒）"; ok=1; break
+        fi
+        sleep 1
+      done
+    - |
+      if [ -z "$ok" ]; then echo "服务 60 秒内未就绪"; tail -n 100 server.log; exit 1; fi
+    - npm run check:arch
+    - npm run test:unit
+    - npm run check:deploy
+    - npm run test:api
+    - npm run test:concurrency
+    - npm run test:merchant
+  artifacts:
+    when: always
+    paths:
+      - server.log
+    expire_in: 1 week
+
+# ------------------------------ 浏览器验收 ------------------------------
+e2e:
+  image: node:22-bookworm
+  stage: acceptance
+  services:
+    - name: mysql:8.4
+      alias: mysql
+      variables:
+        MYSQL_ROOT_PASSWORD: root_pwd
+        MYSQL_DATABASE: jiayu
+        MYSQL_USER: jiayu
+        MYSQL_PASSWORD: jiayu_dev_pwd
+    - name: redis:7
+      alias: redis
+  variables:
+    # 脚本优先读 CHROME_PATH；Debian 的包名就是 /usr/bin/chromium
+    CHROME_PATH: /usr/bin/chromium
+  cache:
+    key:
+      files:
+        - package-lock.json
+      prefix: node22
+    paths:
+      - .npm/
+  script:
+    - npm ci
+    - apt-get update -qq && apt-get install -y -qq default-mysql-client curl chromium fonts-noto-cjk > /dev/null
+    - chromium --version
+    - |
+      for i in $(seq 1 60); do
+        if mysqladmin ping -h mysql -uroot -proot_pwd --silent > /dev/null 2>&1; then echo "MySQL 就绪"; break; fi
+        sleep 2
+      done
+    - node server/index.js > server.log 2>&1 &
+    - |
+      for i in $(seq 1 60); do
+        if curl -sf http://127.0.0.1:3000/api/health/ready > /dev/null; then echo "服务已就绪"; ok=1; break; fi
+        sleep 1
+      done
+    - |
+      if [ -z "$ok" ]; then echo "服务 60 秒内未就绪"; tail -n 100 server.log; exit 1; fi
+    - npm run e2e
+  artifacts:
+    when: always
+    paths:
+      - server.log
+    expire_in: 1 week
+
+# ------------------------- 多实例一致性（手动触发） -------------------------
+# 这个 job 要再拉两个 Node 进程（3101/3102），耗时且占资源，
+# 没必要每次 push 都跑。在 Pipelines 页面点 ▶ 手动运行即可。
+multi_instance:
+  image: node:22-bookworm
+  stage: acceptance
+  services:
+    - name: mysql:8.4
+      alias: mysql
+      variables:
+        MYSQL_ROOT_PASSWORD: root_pwd
+        MYSQL_DATABASE: jiayu
+        MYSQL_USER: jiayu
+        MYSQL_PASSWORD: jiayu_dev_pwd
+    - name: redis:7
+      alias: redis
+  rules:
+    - if: $MANUAL_MULTI == "1"
+      when: always
+    - when: manual
+  script:
+    - npm ci
+    - |
+      for i in $(seq 1 60); do
+        if node -e "const{createPool}=require('mysql2/promise');createPool({host:'mysql',user:'jiayu',password:'jiayu_dev_pwd',database:'jiayu'}).query('SELECT 1').then(()=>process.exit(0)).catch(()=>process.exit(1))" > /dev/null 2>&1; then
+          echo "MySQL 就绪"; break
+        fi
+        sleep 2
+      done
+    - npm run test:multi

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>佳屿商城 - 正品好物，次日送达</title>
+<meta name="description" content="佳屿商城：数码家电、服饰鞋包、美妆个护、食品生鲜等全品类正品购物平台。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff4d2d'/%3E%3Cpath d='M16 7l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L7.2 13.5l6.1-.9z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+
+<!-- 顶部通栏 -->
+<div class="topbar">
+  <div class="container topbar-inner">
+    <div class="topbar-left">
+      <span class="topbar-loc">📍 浙江 杭州</span>
+      <span class="topbar-divider"></span>
+      <span class="muted">正品保障 · 七天无理由退换</span>
+    </div>
+    <div class="topbar-right">
+      <a href="/admin/" id="topAdmin" hidden>平台后台</a>
+      <span class="sep" id="topAdminSep" hidden>|</span>
+      <a href="/merchant/" id="topMerchant" hidden>商家中心</a>
+      <span class="sep" id="topMerchantSep" hidden>|</span>
+      <a href="#/user" data-need-login>我的订单</a>
+      <span class="sep">|</span>
+      <a href="#/user?tab=fav" data-need-login>我的收藏</a>
+      <span class="sep">|</span>
+      <a href="#/user" data-need-login>会员中心</a>
+      <span class="sep">|</span>
+      <a href="#" id="topService">客户服务</a>
+      <span class="sep">|</span>
+      <a href="#/login" id="topLogin">登录 / 注册</a>
+    </div>
+  </div>
+</div>
+
+<!-- 主头部 -->
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="logo" href="#/">
+      <span class="logo-mark">
+        <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
+          <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ff6a3d"/><stop offset="1" stop-color="#e8301a"/></linearGradient></defs>
+          <rect width="32" height="32" rx="9" fill="url(#lg)"/>
+          <path d="M16 7l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L7.2 13.5l6.1-.9z" fill="#fff"/>
+        </svg>
+      </span>
+      <span class="logo-text">佳屿商城<em>JIAYU MALL</em></span>
+    </a>
+
+    <div class="search-wrap">
+      <form class="search-box" id="searchForm" autocomplete="off">
+        <span class="search-icon">🔍</span>
+        <input id="searchInput" type="text" placeholder="搜索商品 / 品牌 / 店铺，如「降噪耳机」">
+        <button type="submit">搜 索</button>
+      </form>
+      <div class="search-suggest" id="searchSuggest" hidden></div>
+      <div class="hot-words">
+        <span>热搜：</span>
+        <a href="#/list?q=耳机">降噪耳机</a>
+        <a href="#/list?q=羽绒服">羽绒服</a>
+        <a href="#/list?q=车厘子">车厘子</a>
+        <a href="#/list?q=手机">5G 手机</a>
+        <a href="#/list?q=咖啡">挂耳咖啡</a>
+      </div>
+    </div>
+
+    <a class="cart-entry" href="#/cart" id="cartEntry">
+      <span class="cart-icon">🛒</span>
+      <span class="cart-label">我的购物车</span>
+      <span class="cart-badge" id="cartBadge" hidden>0</span>
+    </a>
+  </div>
+
+  <!-- 导航 -->
+  <nav class="main-nav">
+    <div class="container nav-inner">
+      <div class="cat-trigger" id="catTrigger">
+        <span class="burger"><i></i><i></i><i></i></span> 全部商品分类
+        <div class="mega-menu" id="megaMenu"></div>
+      </div>
+      <ul class="nav-links">
+        <li><a href="#/" class="active">首页</a></li>
+        <li><a href="#/seckill">限时秒杀</a></li>
+        <li><a href="#/list?sort=new">新品首发</a></li>
+        <li><a href="#/list?tag=自营">自营频道</a></li>
+        <li><a href="#/list?tag=次日达">次日达</a></li>
+        <li><a href="#/coupons">领券中心</a></li>
+      </ul>
+      <div class="nav-promise">
+        <span>✅ 正品保障</span><span>🚚 满 99 包邮</span>
+      </div>
+    </div>
+  </nav>
+</header>
+
+<main id="app" class="container"></main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-services">
+      <div class="fs-item"><b>正品保障</b><span>官方授权 · 假一赔十</span></div>
+      <div class="fs-item"><b>极速退款</b><span>符合条件的订单秒退</span></div>
+      <div class="fs-item"><b>次日送达</b><span>自营仓配 · 211 限时达</span></div>
+      <div class="fs-item"><b>七天无理由</b><span>不满意可无忧退换</span></div>
+    </div>
+    <div class="footer-cols">
+      <div class="footer-brand">
+        <div class="logo-text">佳屿商城<em>JIAYU MALL</em></div>
+        <p>一站式品质生活购物平台<br>让每一次下单都值得期待</p>
+        <p class="footer-hotline">客服热线 400-888-6688（9:00-22:00）</p>
+      </div>
+      <div class="footer-col"><h4>购物指南</h4><a href="#">购物流程</a><a href="#">会员介绍</a><a href="#">常见问题</a></div>
+      <div class="footer-col"><h4>配送方式</h4><a href="#">上门自提</a><a href="#">配送范围</a><a href="#">运费说明</a></div>
+      <div class="footer-col"><h4>售后服务</h4><a href="#">退换货政策</a><a href="#">价格保护</a><a href="#">取消订单</a></div>
+      <div class="footer-col"><h4>关于我们</h4><a href="#">公司简介</a><a href="#">联系我们</a><a href="/merchant/">商家入驻</a></div>
+    </div>
+    <div class="footer-bottom">© 2026 佳屿商城 · 本站为技术演示项目，商品与品牌均为示例数据，不产生真实交易。</div>
+  </div>
+</footer>
+
+<div id="toastRoot" class="toast-root"></div>
+<div id="modalRoot"></div>
+
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>

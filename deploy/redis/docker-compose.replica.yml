@@ -1,0 +1,24 @@
+# 从节点覆盖层：只加一个"初始方向"
+#
+# 为什么不写进 redis.conf：
+#   在哨兵模式下，「谁是主」是动态的。写进配置文件会出现
+#     · 切换后重启 → 又连回旧主，成了「从库的从库」
+#     · 被提升为主的那台重启 → 自我降级，把新写的数据清掉
+#   所以配置文件只描述策略，初始方向用启动参数给，之后交给哨兵。
+#
+# 用法（node1 / node2）：
+#   docker compose -f docker-compose.yml -f docker-compose.replica.yml up -d
+#
+# 前提：.env 里 PRIMARY_IP 必须是**纯 IP**（不能带 :6379，这里分两个参数传）
+
+services:
+  redis:
+    # command 是「整体替换」不是追加，所以要把基础命令完整重写一遍
+    command:
+      - redis-server
+      - /usr/local/etc/redis/redis.conf
+      - --port
+      - "6379"
+      - --replicaof
+      - ${PRIMARY_IP:?请在 .env 设置主节点内网 IP，如 172.25.133.216}
+      - "6379"

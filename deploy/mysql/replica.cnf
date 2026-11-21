@@ -1,0 +1,33 @@
+# 台 1 / 台 2 · MySQL 8.4 从库
+#
+# 挂载方式（见 README）：
+#   -v /root/jiayu/deploy/mysql/replica.cnf:/etc/mysql/conf.d/zz-ha.cnf:ro
+#
+# ⚠️ server-id 两台必须不同：台 1 = 11，台 2 = 12。
+#    照抄不改会静默拒绝复制（错误码 1236 / 1593 都不直观）。
+
+[mysqld]
+server-id = 11
+
+# ---- 只读 ----
+# read_only 对 SUPER 账号无效（root 仍能写），所以真实防线是 super_read_only。
+# 但 super_read_only 不能在「首次启动」时就开着：容器初始化要用 root 建库建账号，
+# 那一刻连 root 都写不进去，容器会直接起不来（ERROR 1290 super-read-only）。
+# 所以这里只放 read_only，super_read_only 在初始化完成后用 SET PERSIST 打开，
+# 既生效又能跨重启保留（值存在 datadir 的 mysqld-auto.cnf 里）：
+#   SET PERSIST super_read_only = ON;
+read_only = ON
+
+# ---- 复制 ----
+log_bin = mysql-bin
+log_replica_updates = ON
+relay_log = relay-bin
+gtid_mode = ON
+enforce_gtid_consistency = ON
+binlog_expire_logs_seconds = 604800
+
+# ---- 基础 ----
+max_connections = 200
+skip_name_resolve = ON
+character-set-server = utf8mb4
+collation-server = utf8mb4_0900_ai_ci

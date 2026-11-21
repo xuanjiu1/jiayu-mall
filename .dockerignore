@@ -1,0 +1,15 @@
+# 构建上下文里排除不该进镜像的东西
+node_modules
+data
+.git
+.gitignore
+.workbuddy
+test
+*.log
+.shot-*.png
+.cprof*
+
+# 密钥绝不能进镜像：哪怕只在某一层出现过，也能被 docker history 捞出来
+.env
+.env.*
+!.env.example

@@ -1,0 +1,208 @@
+# 持续集成：每次 push / PR 都跑一遍完整的六层验证
+#
+# 为什么值得跑：
+#   这个项目最容易出问题的不是语法错误（IDE 就会报），而是
+#   「异步化漏 await」「SQL 方言」「事务没透传」这类**运行时才炸**的问题。
+#   它们全都能被 test/unit + concurrency + e2e 抓到，但只在真库真并发下才会暴露，
+#   本机跑一次要手动起 MySQL/Redis。把这件事交给 CI，就不会出现
+#   「改了 repo 层忘了跑验证，直接合进主干」。
+#
+# 服务容器选型：MySQL 8.4（与本地一致）+ Redis 7（限流/缓存驱动）。
+# 建表与种子数据由 server/db/init.js 在启动时幂等完成，CI 里不需要额外 migrate 步骤。
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # 提交信息校验放在最前面：不合规就早点报错，别等 5 分钟的完整验证跑完
+  commit-lint:
+    name: 提交信息规范
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          # 需要完整历史才能算出「分支上有哪些提交」
+          fetch-depth: 0
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 校验提交信息
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="origin/${{ github.base_ref }}..HEAD"
+          else
+            RANGE="HEAD~1..HEAD"
+          fi
+          echo "检查范围：$RANGE"
+          COMMIT_RANGE="$RANGE" node scripts/check-commit.js
+
+  verify:
+    name: 六层验证
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root_pwd
+          MYSQL_DATABASE: jiayu
+          MYSQL_USER: jiayu
+          MYSQL_PASSWORD: jiayu_dev_pwd
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot_pwd"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+
+    env:
+      # 与 server/db/index.js 的默认值保持一致，避免「本机能跑 CI 不能跑」
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: '3306'
+      MYSQL_USER: jiayu
+      MYSQL_PASSWORD: jiayu_dev_pwd
+      MYSQL_DATABASE: jiayu
+      # CI 里走 Redis，顺便覆盖 redis 分支（限流 + 缓存）
+      CACHE_DRIVER: redis
+      REDIS_URL: redis://127.0.0.1:6379
+      MALL_SECRET: ci-only-secret-not-for-production
+      NODE_ENV: test
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      # 六层验证里有四层要打真实接口，必须先有服务在跑。
+      # 放在同一个 step 里起服务 + 等待 + 验证，避免跨 step 的后台进程被回收。
+      - name: 启动服务并执行验证
+        run: |
+          set -e
+          node server/index.js > server.log 2>&1 &
+          SERVER_PID=$!
+
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:3000/api/health/ready > /dev/null; then
+              echo "服务已就绪（第 ${i} 秒）"
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ -z "$ready" ]; then
+            echo "::error::服务在 60 秒内未就绪"
+            cat server.log
+            kill $SERVER_PID || true
+            exit 1
+          fi
+
+          # 验证失败则整个 step 失败；服务进程随 job 结束一起回收
+          npm run verify
+
+      - name: 失败时输出服务日志
+        if: failure()
+        run: |
+          echo "===== server.log（末尾 200 行）====="
+          tail -n 200 server.log || true
+
+      - name: 上传服务日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-log
+          path: server.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # 多实例验证单独一个 job：它要自己再拉起两个进程，
+  # 和上面那个已经占着 3000 端口的 job 分开，避免端口打架。
+  multi-instance:
+    name: 多实例一致性
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: verify
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root_pwd
+          MYSQL_DATABASE: jiayu
+          MYSQL_USER: jiayu
+          MYSQL_PASSWORD: jiayu_dev_pwd
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot_pwd"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+
+    env:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: '3306'
+      MYSQL_USER: jiayu
+      MYSQL_PASSWORD: jiayu_dev_pwd
+      MYSQL_DATABASE: jiayu
+      CACHE_DRIVER: redis
+      REDIS_URL: redis://127.0.0.1:6379
+      NODE_ENV: test
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 两个实例共享会话 / 缓存 / 限流
+        run: npm run test:multi

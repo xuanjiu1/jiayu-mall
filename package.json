@@ -1,0 +1,40 @@
+{
+  "name": "jiayu-mall",
+  "version": "1.1.0",
+  "private": true,
+  "description": "佳屿商城 - 电商购物平台（Node.js + Express + MySQL 8 + 原生 SPA）",
+  "main": "server/index.js",
+  "scripts": {
+    "prepare": "node scripts/install-hooks.js",
+    "hooks": "node scripts/install-hooks.js",
+    "commitlint": "node scripts/check-commit.js",
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "images": "node scripts/gen-images.js",
+    "reset": "node server/reset.js",
+    "test": "npm run test:unit && npm run test:api",
+    "test:unit": "node --test test/unit.test.js test/shutdown.test.js test/merchant.test.js test/db-routing.test.js test/verify-code.test.js test/upload.test.js test/order-no.test.js test/redis-cluster.test.js test/redis-sentinel.test.js",
+    "test:api": "node scripts/api-test.js",
+    "test:merchant": "node scripts/merchant-test.js",
+    "test:captcha": "node scripts/captcha-test.js",
+    "test:upload": "node scripts/upload-test.js",
+    "test:cluster": "node scripts/redis-cluster-test.js",
+    "check:deploy": "node scripts/check-deploy.js",
+    "check:arch": "node scripts/check-arch.js",
+    "verify": "npm run check:arch && npm run test:unit && npm run check:deploy && npm run check:sql && npm run test:api && npm run test:captcha && npm run test:upload && npm run test:concurrency && npm run test:merchant && npm run e2e",
+    "e2e": "node scripts/e2e.js",
+    "demo": "node scripts/demo-data.js",
+    "test:concurrency": "node scripts/concurrency-test.js",
+    "test:multi": "node scripts/multi-instance-test.js",
+    "load": "node scripts/load-test.js",
+    "load:order": "node scripts/order-load.js",
+    "check:sql": "node scripts/explain-check.js",
+    "backup": "node scripts/backup.js",
+    "backup:verify": "node scripts/backup-verify.js"
+  },
+  "dependencies": {
+    "express": "^4.21.1",
+    "mysql2": "^3.24.6",
+    "redis": "^6.3.1"
+  }
+}

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>佳屿商家 · 工作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310312a'/%3E%3Cpath d='M8 12h16l-1.2 12H9.2z' fill='none' stroke='%2352e0b5' stroke-width='2'/%3E%3Cpath d='M12 12V9a4 4 0 018 0v3' fill='none' stroke='%2352e0b5' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/merchant/merchant.css">
+</head>
+<body>
+
+<!-- 登录门禁 -->
+<div id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <div class="gate-brand">
+      <span class="brand-mark">🛍</span>
+      <div><b>佳屿商家</b><em>MERCHANT DESK</em></div>
+    </div>
+    <h2>商家登录</h2>
+    <p class="gate-tip">用商家账号登录，管理本店商品、订单与售后。还不是商家？<a href="/merchant/#/join" id="joinLink">申请入驻</a></p>
+    <form id="gateForm">
+      <div class="field"><label>商家手机号</label><input id="gPhone" maxlength="11" placeholder="请输入手机号" autocomplete="username"></div>
+      <div class="field"><label>密码</label><input id="gPass" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
+      <div class="gate-err" id="gErr" hidden></div>
+      <button class="btn btn-primary" type="submit" id="gBtn">登 录</button>
+    </form>
+    <div class="gate-demo">
+      <span>演示商家</span>
+      <button type="button" id="gFill">13900000001 / merchant888</button>
+    </div>
+    <a class="gate-back" href="/">← 返回商城前台</a>
+  </div>
+</div>
+
+<!-- 入驻申请（未登录时也能看说明） -->
+<div id="join" class="gate" hidden>
+  <div class="gate-card">
+    <div class="gate-brand">
+      <span class="brand-mark">🛍</span>
+      <div><b>佳屿商家</b><em>MERCHANT DESK</em></div>
+    </div>
+    <h2>申请入驻</h2>
+    <p class="gate-tip">提交后由平台审核，通过即可进入商家工作台。已有商家账号？<a href="#" id="toLogin">去登录</a></p>
+    <form id="joinForm">
+      <div class="field"><label>店铺名称</label><input id="jName" maxlength="32" placeholder="例如：拾光杂货铺"></div>
+      <div class="field"><label>店铺简介</label><input id="jIntro" maxlength="120" placeholder="一句话介绍主营类目"></div>
+      <div class="field"><label>联系电话</label><input id="jPhone" maxlength="11" placeholder="用于平台联系"></div>
+      <div class="gate-err" id="jErr" hidden></div>
+      <button class="btn btn-primary" type="submit" id="jBtn">提交申请</button>
+    </form>
+    <p class="gate-tip" style="margin-top:16px">提交申请需要先登录商城账号，未登录会自动跳到登录页。</p>
+    <a class="gate-back" href="/">← 返回商城前台</a>
+  </div>
+</div>
+
+<!-- 审核中 / 被停用 的提示页 -->
+<div id="blocked" class="gate" hidden>
+  <div class="gate-card" style="text-align:center">
+    <div style="font-size:44px;margin-bottom:8px" id="bIcon">⏳</div>
+    <h2 id="bTitle">店铺审核中</h2>
+    <p class="gate-tip" id="bText">平台正在审核你的入驻申请，通常 1 个工作日内完成。</p>
+    <div style="display:flex;gap:10px;justify-content:center;margin-top:8px">
+      <a class="btn btn-plain" href="/">返回商城</a>
+      <button class="btn btn-primary" id="bLogout">退出登录</button>
+    </div>
+  </div>
+</div>
+
+<!-- 主体 -->
+<div id="app" class="admin" hidden>
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">🛍</span>
+      <div><b id="shopName">佳屿商家</b><em>MERCHANT DESK</em></div>
+    </div>
+    <nav class="side-nav" id="sideNav">
+      <a href="#/dashboard" data-view="dashboard">📈 经营概况</a>
+      <a href="#/products" data-view="products">📦 商品管理</a>
+      <a href="#/orders" data-view="orders">🧾 订单发货 <span class="nav-dot" id="orderDot" hidden></span></a>
+      <a href="#/refunds" data-view="refunds">↩️ 售后处理 <span class="nav-dot" id="refundDot" hidden></span></a>
+      <a href="#/shop" data-view="shop">🏪 店铺设置</a>
+    </nav>
+    <div class="side-foot">
+      <a href="/" target="_blank">商城前台 ↗</a>
+      <button id="logout">退出登录</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <h1 id="pageTitle">经营概况</h1>
+      <div class="topbar-right">
+        <span class="muted" id="todayTip"></span>
+        <span class="who"><i id="whoLogo">🏪</i><b id="whoName">商家</b></span>
+      </div>
+    </header>
+    <div id="view" class="view"></div>
+  </main>
+</div>
+
+<div id="toastRoot" class="toast-root"></div>
+<div id="modalRoot"></div>
+
+<script type="module" src="/merchant/merchant.js"></script>
+</body>
+</html>
