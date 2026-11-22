@@ -31,7 +31,7 @@ services:
 
     volumes:
       # 配置来自仓库（含 requirepass / maxmemory / appendonly）
-      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./sentinel/redis.conf:/usr/local/etc/redis/redis.conf:ro
       # 数据（AOF + dump）放宿主机
       - /data/redis/data:/data
 

@@ -155,6 +155,66 @@ curl -s http://127.0.0.1:3000/api/health/ready | grep -o '"db":{[^}]*}'
 # 期望能看到主库与从库的状态；从库挂掉时读会降级主库，功能不断
 ```
 
+### 从库的两级只读与 `SET PERSIST`
+
+`replica.cnf` 里**只写了 `read_only = ON`**，`super_read_only` 是在容器初始化完成之后单独打开的：
+
+```bash
+docker exec mysql mysql -uroot -p'<root 密码>' -e "SET PERSIST super_read_only = ON;"
+```
+
+#### 为什么光有 read_only 不够
+
+| 开关 | 挡住谁 | 挡不住谁 |
+|---|---|---|
+| `read_only = ON` | 普通账号（`jiayu` / `jiayu_ro`） | **root、带 SUPER 权限的账号照写** |
+| `super_read_only = ON` | **所有人，包括 root** | — |
+
+从库的职责是"照着主库重放"，任何人手动写一条都是脏数据，而且不会回传主库，主从就此不一致。
+所以真实防线是 `super_read_only`——**它主要防的是运维自己手滑**：半夜排查时在从库上 `UPDATE` 一下，
+会被直接拒绝：
+
+```
+ERROR 1290 (HY000): The MySQL server is running with the --super-read-only option
+```
+
+#### 为什么不直接写进 replica.cnf
+
+容器**首次启动**时要用 root 建库、建账号、建系统表：
+
+```
+初始化需要 root 可写  →  但 super_read_only 连 root 也挡  →  容器 Exited (1)
+```
+
+实际报错就是 `ERROR 1290`。所以顺序只能是「先启动（仅 read_only）→ 初始化完成 → 再打开 super_read_only」。
+**初始化阶段与运行阶段的要求是相反的**，这是不能写死在启动配置里的原因。
+
+#### 为什么用 SET PERSIST 而不是 SET GLOBAL
+
+| 命令 | 立即生效 | 重启后 |
+|---|---|---|
+| `SET GLOBAL super_read_only = ON` | ✅ | ❌ 丢失，回到配置文件的值 |
+| **`SET PERSIST super_read_only = ON`** | ✅ | ✅ 保留（写进 `datadir/mysqld-auto.cnf`） |
+
+`SET PERSIST` = 改运行时值 + 顺手持久化，效果等价于改配置文件，但发生在初始化之后。
+
+验证是否真的存下来了：
+
+```bash
+docker exec mysql mysql -uroot -p'<root 密码>' \
+  -e "SELECT * FROM performance_schema.persisted_variables;"
+# 期望看到 super_read_only  ON
+```
+
+#### 不影响复制
+
+复制线程（IO thread / SQL thread）**不受这两个开关限制**，所以 `super_read_only=ON` 的从库照样能追主库。
+这也是它可以一直开着的原因。
+
+#### ⚠️ 提主时必须一起 PERSIST 关掉
+
+见下一节：`SET GLOBAL` 关掉只是当下有效，容器一重启又变回只读，表现为"应用全站写失败"。
+
 ## 八、坑（按踩到的概率排）
 
 | 现象 | 原因 | 处理 |
@@ -172,8 +232,10 @@ curl -s http://127.0.0.1:3000/api/health/ready | grep -o '"db":{[^}]*}'
 # ② 停掉复制并提主
 STOP REPLICA;
 RESET REPLICA ALL;
-SET GLOBAL read_only=OFF;
-SET GLOBAL super_read_only=OFF;
+-- 必须用 PERSIST：从库的 super_read_only 是用 SET PERSIST 打开的，
+-- 这里若只写 SET GLOBAL，当下能写，但容器一重启又回到只读（应用全站写失败）
+SET PERSIST read_only = OFF;
+SET PERSIST super_read_only = OFF;
 ```
 
 然后把台 1/2 的 `MYSQL_HOST` 指向新的主库，重启应用；剩下那台从库改指向新主库重新接复制。

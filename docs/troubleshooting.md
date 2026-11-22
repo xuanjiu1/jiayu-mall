@@ -207,6 +207,37 @@ SET PERSIST super_read_only = ON;   -- PERSIST 会写进 datadir，重启不丢
 
 **记**：「初始化阶段可写、运行阶段只读」，两个阶段要求不同，所以别把只读写死在启动配置里。
 
+#### 补充：为什么只读要分两级，为什么必须 PERSIST
+
+| 开关 | 挡住谁 | 挡不住谁 |
+|---|---|---|
+| `read_only = ON` | 普通账号（`jiayu` / `jiayu_ro`） | **root、带 SUPER 的账号照写** |
+| `super_read_only = ON` | **所有人，包括 root** | — |
+
+从库的价值在于「照主库重放」，任何手写都是脏数据且不回传主库，所以真防线是 `super_read_only`——
+它主要防运维自己手滑。
+
+| 命令 | 立即生效 | 重启后 |
+|---|---|---|
+| `SET GLOBAL super_read_only = ON` | ✅ | ❌ 丢失 |
+| **`SET PERSIST super_read_only = ON`** | ✅ | ✅ 保留（`datadir/mysqld-auto.cnf`） |
+
+验证持久化结果：
+
+```bash
+docker exec mysql mysql -uroot -p'<密码>' -e "SELECT * FROM performance_schema.persisted_variables;"
+```
+
+⚠️ **提主时的连带坑**：既然 `super_read_only` 是 PERSIST 打开的，提主也必须用 PERSIST 关：
+
+```sql
+SET PERSIST read_only = OFF;
+SET PERSIST super_read_only = OFF;
+```
+
+只写 `SET GLOBAL` 的话，当下能写，但容器/机器一重启又变回只读，表现为「应用突然全站写失败」，
+而且很难联想到这里。`deploy/mysql/README.md` 第九节（人工提主）已按 PERSIST 修正。
+
 ### 9. `Access denied for user 'repl'@'172.25.133.217'`〔已踩〕
 
 账号的 host 限定写成了错的网段（`172.253.133.%`，对上真实来源 `172.25.133.217` 匹配不上）。

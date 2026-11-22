@@ -34,7 +34,7 @@ services:
 
     volumes:
       # 只读挂载仓库里的模板：它只是"首次启动的种子"
-      - ./sentinel.conf:/cfg/sentinel.conf:ro
+      - ./sentinel/sentinel.conf:/cfg/sentinel.conf:ro
       # 可写目录：哨兵运行时状态写在这里（不要指向仓库目录，否则 git status 永远是脏的）
       - /data/redis/sentinel:/etc/redis
 
