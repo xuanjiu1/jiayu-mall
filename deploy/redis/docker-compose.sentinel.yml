@@ -17,7 +17,7 @@ name: jiayu-sentinel
 
 services:
   sentinel:
-    image: redis:7.4-alpine
+    image: 172.25.128.1/dockerhub/library/redis:7.4-alpine  # 与数据节点同版本，走内网 Harbor
     container_name: sentinel
     restart: always
     network_mode: host

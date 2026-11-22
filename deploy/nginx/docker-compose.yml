@@ -22,7 +22,7 @@ name: jiayu-nginx
 
 services:
   nginx:
-    image: nginx:1.27-alpine
+    image: 172.25.128.1/dockerhub/library/nginx:1.27-alpine  # 走内网 Harbor 代理缓存
     container_name: nginx
     restart: always
     ports:

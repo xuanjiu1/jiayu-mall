@@ -62,8 +62,12 @@ services:
       options: { max-size: "10m", max-file: "3" }
 
   app:
-    build: .
-    image: jiayu-mall:latest
+    build:
+      context: .
+      # 基础镜像可由 .env 覆盖：生产指向内网 Harbor，本地开发用官方镜像
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-node:22-alpine}
+    image: ${APP_IMAGE:-jiayu-mall:latest}
     restart: unless-stopped
     depends_on:
       mysql:

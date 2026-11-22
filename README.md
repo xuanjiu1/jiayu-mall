@@ -349,6 +349,7 @@ npm run load -- --json > baseline.json                   # 存机器可读基线
 三机部署的验收记录（环境、三端功能、高可用实测、性能数字、已知限制）见 **[docs/acceptance.md](docs/acceptance.md)**。
 开发与运维的对接流程（交付物、评审、发布、日常 SOP、复盘模板）见 **[docs/devops-handover.md](docs/devops-handover.md)**。
 本版由「星购商城」更名而来，改名范围与运维接手差异见 **[docs/rename-jiayu.md](docs/rename-jiayu.md)**。
+三机部署的施工进度、剩余步骤与决策记录见 **[docs/deploy-tasks.md](docs/deploy-tasks.md)**。
 
 几条关键约定：
 

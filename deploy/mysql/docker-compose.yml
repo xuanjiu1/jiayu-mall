@@ -20,7 +20,7 @@ name: jiayu-mysql
 
 services:
   mysql:
-    image: mysql:8.4                  # 生产建议固定到 mysql:8.4.3，避免浮动 tag
+    image: 172.25.128.1/dockerhub/library/mysql:8.4        # 走内网 Harbor 代理缓存（首次回源 Docker Hub）
     container_name: mysql
     restart: always
 

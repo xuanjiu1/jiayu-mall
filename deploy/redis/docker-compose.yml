@@ -14,7 +14,7 @@ name: jiayu-redis
 
 services:
   redis:
-    image: redis:7.4-alpine            # 固定到小版本；生产建议固定到补丁版本
+    image: 172.25.128.1/dockerhub/library/redis:7.4-alpine  # 固定小版本；走内网 Harbor 代理缓存
     container_name: redis
     restart: always
     network_mode: host

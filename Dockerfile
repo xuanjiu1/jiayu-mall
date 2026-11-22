@@ -1,5 +1,9 @@
 # ---------- 佳屿商城镜像 ----------
-FROM node:22-alpine
+# 基础镜像可通过构建参数替换：
+#   生产：BASE_IMAGE=172.25.128.1/dockerhub/library/node:22-alpine（内网 Harbor 代理缓存）
+#   本地：留默认，走 Docker Hub
+ARG BASE_IMAGE=node:22-alpine
+FROM ${BASE_IMAGE}
 
 RUN apk add --no-cache tzdata \
     && cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime \
