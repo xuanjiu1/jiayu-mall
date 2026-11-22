@@ -47,12 +47,12 @@ maxmemory 512mb
 maxmemory-policy allkeys-lru
 
 # ---- 安全（集群内所有节点必须一致）----
-requirepass 'ReDiS-ChangeMe-2026'
-masterauth  'ReDiS-ChangeMe-2026'
+requirepass 'Jy_Redis_2026'
+masterauth  'Jy_Redis_2026'
 EOF
 
 redis-server redis.conf
-redis-cli -p 7001 -a 'ReDiS-ChangeMe-2026' ping     # 期望 PONG
+redis-cli -p 7001 -a 'Jy_Redis_2026' ping     # 期望 PONG
 ```
 
 其余 5 个实例照抄，把 `7001` 换成对应端口、`nodes-7001.conf` 换成对应文件名。
@@ -61,7 +61,7 @@ redis-cli -p 7001 -a 'ReDiS-ChangeMe-2026' ping     # 期望 PONG
 ## 四、建集群（只在其中一台执行一次）
 
 ```bash
-redis-cli -a 'ReDiS-ChangeMe-2026' --cluster create \
+redis-cli -a 'Jy_Redis_2026' --cluster create \
   192.168.1.11:7001 192.168.1.11:7002 \
   192.168.1.12:7003 192.168.1.12:7004 \
   192.168.1.13:7005 192.168.1.13:7006 \
@@ -181,7 +181,7 @@ done
 
 ```bash
 docker run --rm --network host redis:7-alpine redis-cli \
-  -a 'ReDiS-ChangeMe-2026' --cluster create \
+  -a 'Jy_Redis_2026' --cluster create \
   172.25.133.216:7001 172.25.133.216:7002 \
   172.25.133.217:7003 172.25.133.217:7004 \
   172.25.133.218:7005 172.25.133.218:7006 \
@@ -194,7 +194,7 @@ docker run --rm --network host redis:7-alpine redis-cli \
 
 ```bash
 docker run --rm --network host redis:7-alpine redis-cli \
-  -a 'ReDiS-ChangeMe-2026' -c -p 7001 cluster nodes
+  -a 'Jy_Redis_2026' -c -p 7001 cluster nodes
 ```
 
 如果某个分片的主从落在同一台机器上，用 `CLUSTER REPLICATE` 手工改绑，别放着不管。
@@ -235,11 +235,11 @@ save ""                        # 关 RDB 快照
 
 ```bash
 # 三个关键项
-docker exec -e REDISCLI_AUTH='ReDiS-ChangeMe-2026' redis-7001 \
+docker exec -e REDISCLI_AUTH='Jy_Redis_2026' redis-7001 \
   redis-cli -p 7001 config get appendonly aof-use-rdb-preamble save
 
 # 看实际有没有在落盘
-docker exec -e REDISCLI_AUTH='ReDiS-ChangeMe-2026' redis-7001 \
+docker exec -e REDISCLI_AUTH='Jy_Redis_2026' redis-7001 \
   redis-cli -p 7001 info persistence | grep -E 'aof_enabled|aof_last_bgrewrite|rdb_last_save|loading'
 
 # AOF 文件大小（每个实例在各自 /data 目录下）
@@ -324,15 +324,15 @@ docker run -d --name sentinel --restart=always --network host \
 
 ```bash
 # ① 哨兵认为的主库是谁（切换后这条会变）
-docker exec sentinel redis-cli -p 26379 -a 'ReDiS-ChangeMe-2026' \
+docker exec sentinel redis-cli -p 26379 -a 'Jy_Redis_2026' \
   sentinel get-master-addr-by-name mall-master
 
 # ② 主库下挂了几个从、哨兵互相是否发现
-docker exec sentinel redis-cli -p 26379 -a 'ReDiS-ChangeMe-2026' \
+docker exec sentinel redis-cli -p 26379 -a 'Jy_Redis_2026' \
   sentinel master mall-master | grep -E 'num-slaves|num-other-sentinels|flags'
 
 # ③ 数据节点视角的主从关系
-docker exec redis redis-cli -a 'ReDiS-ChangeMe-2026' info replication | head -5
+docker exec redis redis-cli -a 'Jy_Redis_2026' info replication | head -5
 
 # ④ 应用侧（配好 REDIS_SENTINELS 之后）
 curl -s http://127.0.0.1:3000/api/health/ready | grep -o '"cache":{[^}]*}'
@@ -344,24 +344,124 @@ curl -s http://127.0.0.1:3000/api/health/ready | grep -o '"cache":{[^}]*}'
 ### 12.5 切换演练
 
 ```bash
-# node1 上把主库停掉
+# node1 上把主库停掉（模拟机器宕机）
 docker stop redis
+date +%H:%M:%S
 
-# 在 node2 或 node3 上观察（约 5~15 秒）
-docker exec sentinel redis-cli -p 26379 -a 'ReDiS-ChangeMe-2026' \
+# 约 5~15 秒后，在任意一台看哨兵选出的新主
+docker exec -e REDISCLI_AUTH=Jy_Redis_2026 sentinel redis-cli -p 26379 \
   sentinel get-master-addr-by-name mall-master
-#   期望：返回 172.25.133.217 或 172.25.133.218
+#   期望：返回 .217 或 .218，不再是 .216
 
-# 把 node1 的 redis 启回来：它会自动变成新主的从库
+# 到新主那台确认它已升主
+docker exec -e REDISCLI_AUTH=Jy_Redis_2026 redis redis-cli -p 6379 info replication | head -4
+#   期望 role:master + connected_slaves:1
+
+# 把 node1 启回来：它会自动变成新主的从库
 docker start redis
-docker exec redis redis-cli -a 'ReDiS-ChangeMe-2026' info replication | head -3
+sleep 15
+docker exec -e REDISCLI_AUTH=Jy_Redis_2026 redis redis-cli -p 6379 info replication | head -3
 #   期望 role:slave + master_host 指向新主
 ```
 
-切换窗口内的表现：写请求报 `READONLY You can't write against a read only replica`（如果打到旧主）或连接失败，
+**实测时间线（2026-11-22 23:33~23:36）**：
+
+```
+23:33:55  docker stop redis（node1）
+23:34:10  sentinel get-master-addr-by-name → 172.25.133.218（约 15 秒）
+          node3: role:master, slave0=172.25.133.217（node2 已改跟新主）
+23:35:xx  docker start redis（node1）
+          5 秒后：role:master, connected_slaves:0   ← 见 12.6
+          再查：  role:slave,  master_host=172.25.133.218
+```
+
+切换窗口内的表现：写请求报 `READONLY You can't write against a read only replica`（打到旧主时）或连接失败，
 应用侧 `cache.get` 返回 null → 回源数据库 → **功能不中断，只是慢一点**。这正是缓存降级设计的意义。
 
-### 12.6 与集群的取舍（写进文档的判断）
+### 12.6 切换后重启，为什么短暂显示 `master`〔已实测〕
+
+演练里有一个容易误判的现象：**被切走的旧主启回来，头几秒 `info replication` 显示 `role:master`**，
+十几秒后才变成 `role:slave`。这不是故障，是三层原因叠加的结果。
+
+#### 原因一：Redis 不持久化"我跟谁"
+
+`replicaof <ip> <port>` 是一条**运行时关系**，不在数据里：
+
+| 存什么 | 存在哪 | 重启后 |
+|---|---|---|
+| 键值数据 | RDB / AOF | 恢复 |
+| **我是主还是从、跟的是谁** | **只在内存里**（来自 conf 或 `REPLICAOF` 命令） | **不恢复** |
+
+所以节点重启时，它只能从「配置文件 + 启动参数」重新判断自己的角色。
+
+#### 原因二：本项目的容器用 base 编排启动，没有 `--replicaof`
+
+```bash
+# 从节点首次启动时（node2 / node3）
+docker compose -f docker-compose.yml -f docker-compose.replica.yml up -d
+#                                  └── 只有这一层带 --replicaof .216
+```
+
+而 `docker restart` / `--restart=always` 拉起容器时，用的是**当时创建容器的那条命令**。
+node1 当初是 `docker compose up -d`（base，无 `--replicaof`）创建的，所以它重启后按
+「standalone master」启动——这是它的“出厂默认角色”。
+
+#### 原因三：哨兵随后纠正它
+
+哨兵一直在监控 `mall-master`。它发现 node1 自称 master、但**不是当前公告的主**，于是发一条：
+
+```
+REPLICAOF 172.25.133.218 6379
+```
+
+日志里对应 `+convert-to-slave` 事件。之后 node1 才开始同步，`master_link_status` 变 `up`。
+
+#### 完整链路
+
+```
+容器重启
+  → 读 redis.conf + 启动参数（无 --replicaof）
+  → 以 standalone master 起来（几秒）
+  → 哨兵 PING 到它，发现 role=master 且非当前主
+  → 发 REPLICAOF <当前主>
+  → 它执行全量/增量同步，变 role:slave
+```
+
+#### 这几秒有风险吗
+
+有，但可控：
+
+| 场景 | 后果 |
+|---|---|
+| 应用通过**哨兵**取地址（本项目做法） | 永远拿到当前主 `.218`，不会写到 node1 → 无影响 |
+| 某个客户端的**旧连接**还指着 node1 | 这几秒内的写入会被接受，随后被全量同步**覆盖丢弃** |
+| 靠人记 IP 手工连 | 最容易踩，写进去的数据会静默消失 |
+
+所以结论是：**应用配置里绝不能写死某个数据节点的 IP，只能写哨兵地址 + 主库名。**
+
+#### 为什么不干脆把 `replicaof` 写进配置文件
+
+因为反向风险更大：
+
+```
+某台被哨兵提升为主 → 写入新数据 → 重启 → 配置文件说"我是 .216 的从库"
+→ 自我降级 → 全量同步 → 自己刚写的新数据被清空
+```
+
+这个损失远大于「旧主重启后短暂自称 master」。所以选定：**配置文件只写策略，角色交给哨兵**。
+
+#### 哨兵日志关键词（排障时按这个顺序看）
+
+| 日志 | 含义 |
+|---|---|
+| `+sdown` | 单个哨兵认为主库主观下线 |
+| `+odown` | 达到 quorum，客观下线 |
+| `+try-failover` / `+selected-slave` | 开始选举、选中候选 |
+| `+promote-slave` / `+failover-end` | 提升完成 |
+| `+switch-master` | **对外公告新主地址**（客户端从这里得知） |
+| `+convert-to-slave` | 把旧主（或重启回来的节点）改回从库 ← 本节的收尾动作 |
+
+### 12.7 与集群的取舍（写进文档的判断）
 
 | 维度 | 哨兵（本项目用） | 集群（备选） |
 |---|---|---|

@@ -179,7 +179,7 @@ docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
 docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
   -f deploy/ha/docker-compose.app.yml build app
 
-# 启动（--no-deps 必加：跳过编排里自带的 mysql/redis，否则端口冲突）
+# 启动（--no-deps 必加：跳过编排里自带的 mysql/redis，否则会多起两个空库实例并拖慢启动）
 docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
   -f deploy/ha/docker-compose.app.yml up -d --no-deps app
   # 入口层另起：cd deploy/nginx && docker compose up -d

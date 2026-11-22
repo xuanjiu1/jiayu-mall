@@ -112,6 +112,8 @@
 | nginx | 独立编排 `deploy/nginx` | 入口发布节奏与应用不同 | — |
 | 中间件 | 每组件独立 compose | 一处定义、可评审、可交接 | 节点 > 5 台时考虑 Ansible |
 | 镜像仓库 | 自建 Harbor（2C4G），先用 IP | 零依赖先跑通 | 上 HTTPS 时（见 4.1） |
+| HTTPS 证书 | 阿里云个人测试证书（免费 DV，3 个月） | 零成本、DV 够用 | 换 1 年期或 ACME（见 docs/https.md 第七节） |
+| TLS 终结位置 | nginx（两台各持一份证书） | 无 SLB，HaVip 只能到主机 | 接入 SLB/CDN 后前移 |
 | 镜像来源 | **模式 B：全部走 Harbor 代理缓存** | 单出口、可审计、免 Docker Hub 限流、离线可用 | 后续加不可变 tag + 扫描门禁 + 签名准入 |
 | 基础镜像注入 | `ARG BASE_IMAGE`，生产由 `.env` 传入 Harbor 路径 | 本地开发仍可用 Docker Hub，不被内网依赖绑死 | — |
 | 回切策略 | `nopreempt` 不回切 | 避免 VIP 反复抖动 | 需要固定主时人工 failover |

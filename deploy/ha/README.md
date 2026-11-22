@@ -88,7 +88,10 @@ cp deploy/ha/chk_mall.sh deploy/ha/notify.sh /etc/keepalived/
 chmod 755 /etc/keepalived/*.sh
 
 # 2. 先单独验健康检查脚本（脚本自己错的话，keepalived 会一直切）
-CHK_URL=http://127.0.0.1/api/health/ready /etc/keepalived/chk_mall.sh; echo "退出码 $?"
+#    探针地址是 8081（入口层 nginx 的回环端口），不是 80/443：
+#      80 只做 301，443 校验证书 —— 两者都不适合当探针
+curl -s http://127.0.0.1:8081/readyz | head -c 120; echo
+/etc/keepalived/chk_mall.sh; echo "退出码 $?"
 
 # 3. 起 keepalived
 systemctl enable --now keepalived
@@ -100,6 +103,19 @@ docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml up -d
 ```
 
 ## 四、验证（四条，缺一不可）
+
+### 前置依赖：入口层必须暴露 8081 探针端口
+
+`chk_mall.sh` 打的是 `http://127.0.0.1:8081/readyz`，这个端口由**入口层 nginx** 提供，
+且只绑回环（`127.0.0.1:8081:8081`）。所以：
+
+| 缺什么 | 现象 |
+|---|---|
+| nginx 没起 | 探针 000 → keepalived 一直 FAULT，VIP 无人持有 |
+| 入口层没发布 8081 | 同上（`curl: (7) Failed to connect`） |
+| 入口层是旧版编排 | 8081 不存在 → 同上 |
+
+**部署顺序**：入口层先起，再起/重启 keepalived。否则 keepalived 会先判自己不健康。
 
 ```bash
 # ① 本机看到 HaVip 地址（主上有，备上没有）
@@ -113,6 +129,7 @@ journalctl -u keepalived -f      # "Entering MASTER STATE" / "Entering BACKUP ST
 
 # ④ 从**第三台同 VPC 的 ECS**（或本机）访问 HaVip —— 这是官方推荐的验证方式
 curl -s http://192.168.1.100/api/health/ready
+#   注意：健康端点对公网 403，只允许本机/内网来源；从同 VPC 的 ECS 访问应得 200
 #   拿到的应该是主实例的响应；停机后自动变成备实例的响应
 ```
 
@@ -304,7 +321,9 @@ journalctl -u keepalived --since '-2min' --no-pager | grep -iE 'FAULT|MASTER|pri
 
 `docker-compose.yml` 里的 `app` 连的是 **compose 内置的** `mysql` / `redis` 容器，
 而本项目的数据库和缓存跑在宿主机上（MySQL 主从 3306、Redis 哨兵 26379）。
-直接 `up` 会把内置的 mysql/redis 也拉起来 → **3306 / 6379 端口冲突**。
+直接 `up` 会把内置的 mysql/redis 也一起创建。它们只 `expose` 端口、**不占宿主机 3306/6379**，
+所以不是端口冲突；真实代价是**多两个空库实例**（各约 1GB 内存 + 独立数据卷），
+而且 `up` 会等它们 `healthy` 才启动 app，白等 30~60 秒。
 
 所以叠加 `deploy/ha/docker-compose.app.yml`，并把启动命令加上 `--no-deps`：
 

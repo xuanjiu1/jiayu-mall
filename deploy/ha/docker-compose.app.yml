@@ -3,7 +3,9 @@
 # 为什么需要这个文件：
 #   docker-compose.yml 里的 app 连的是「compose 内置的 mysql / redis 容器」，
 #   而本项目的数据库和缓存跑在宿主机上（MySQL 主从在 3306、Redis 哨兵在 26379）。
-#   直接 up 会把内置的 mysql/redis 也拉起来 → 端口冲突。
+#   直接 up 会把内置的 mysql/redis 也一起创建：它们用 expose（不映射宿主机端口），
+#   所以不会“端口冲突”，但会多起两个空库实例（各占约 1GB 内存 + 独立 named volume），
+#   并且 up 会等它们 healthy 才启动 app（白等 30~60 秒）。
 #
 # 用法（三个文件叠加，必须带 --no-deps）：
 #   docker compose -f docker-compose.yml \
@@ -12,7 +14,7 @@
 #                  up -d --no-deps app
 # 入口层另起：cd deploy/nginx && docker compose up -d
 #
-#   --no-deps = 不启动 app 依赖的服务（mysql / redis），否则端口冲突
+#   --no-deps = 不启动 app 依赖的服务（mysql / redis），跳过那两个空实例
 #
 # 两台机器的唯一差异是 MYSQL_READ_HOSTS（各连自己的从库），写在各自的 .env 里。
 

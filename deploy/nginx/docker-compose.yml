@@ -27,17 +27,28 @@ services:
     restart: always
     ports:
       - "${HTTP_PORT:-80}:80"
+      # 443 由本容器终结 TLS；证书目录见下方 volumes
+      - "${HTTPS_PORT:-443}:443"
+      # 8081 是探针端口，只绑回环 —— keepalived 在本机 curl，公网/内网都不可达
+      - "127.0.0.1:${HEALTH_PORT:-8081}:8081"
     volumes:
       # 站点配置（含限流、静态缓存策略、429 JSON）
       - ../nginx.conf:/etc/nginx/conf.d/default.conf:ro
       # upstream 单独挂载，且文件名带 00- 前缀 —— conf.d 按文件名顺序加载，
       # upstream 必须先于 server 块定义，否则 nginx -t 直接报 unknown upstream
       - ../${UPSTREAM_FILE:-ha/upstream.conf}:/etc/nginx/conf.d/00-upstream.conf:ro
+      # 证书目录：/data/certs/jiayu/fullchain.pem + privkey.pem
+      # ⚠️ 先放证书再起容器：缺证书时 nginx 直接启动失败（不是警告）
+      #    制作方式见 docs/https.md；目录必须存在，否则 docker 会建成空目录
+      - /data/certs/jiayu:/etc/nginx/certs:ro
     mem_limit: 128m
     healthcheck:
       # 只看「80 能不能响应」，不探 upstream：upstream 挂了由 keepalived 的
       # chk_mall.sh 判断（它按 200/301/302/503 算健康，502 算不健康）
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      # liveness：只判断 nginx 自身能响应，不碰后端。
+      # 打 8081/healthz 而不是 80：80 现在只做 301，探针会被跳转到 https，
+      # 再因证书域名不符（127.0.0.1 vs 真实域名）判死。
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/healthz || exit 1"]
       interval: 15s
       timeout: 3s
       retries: 3

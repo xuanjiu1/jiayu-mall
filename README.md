@@ -853,7 +853,7 @@ yum install -y keepalived curl
 cp deploy/ha/keepalived-master.conf /etc/keepalived/keepalived.conf   # 台 2 用 backup.conf
 export PRIVATE_IP=192.168.1.11
 
-# 应用（连外部 MySQL/Redis，跳过编排内置的两个避免端口冲突）
+# 应用（连外部 MySQL/Redis；--no-deps 跳过编排内置的两个空实例）
 docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
                -f deploy/ha/docker-compose.app.yml up -d --no-deps app
 
