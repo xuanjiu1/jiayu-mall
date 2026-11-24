@@ -16,6 +16,7 @@
  */
 
 const mysql = require('mysql2/promise');
+const { AsyncLocalStorage } = require('async_hooks');
 
 /* ------------------------------ 连接配置 ------------------------------ */
 
@@ -151,6 +152,47 @@ function isReadOnly(sql) {
   return !PRIMARY_HINT.test(s);
 }
 
+/* ------------------------ 请求级「已写过」标记 ------------------------ */
+
+/**
+ * 为什么需要它：
+ *
+ * 读写分离下「写主库、读从库」有两个层次的问题。
+ *   - 第一条容易发现：加锁读、事务必须走主库；
+ *   - 第二条很难发现：**同一请求里写完立刻回读**。主库提交了，从库的 binlog
+ *     还没应用，SELECT 拿回来是 undefined，然后在 `user.id` 上抛 TypeError，
+ *     变成 500「服务器开小差了」——可实际上写是成功的。
+ *       · 注册：INSERT 后回读自己那行去签 token
+ *       · 地址：INSERT 后回读，把新建的地址返回给前端
+ *     这一类问题在本地单库环境永远复现不了，一上双机就随机出现。
+ *
+ * 做法：用 AsyncLocalStorage 给每个 HTTP 请求开一个作用域，
+ * 只要该请求内发生过任何写（含开启事务），后续 SELECT 一律走主库。
+ *
+ * 为什么不用「在 repo 里逐个标注 ex.primary」：
+ *   现在 12 个仓储文件、100 多条语句，靠人记必然漏；
+ *   而这个判断本身就属于数据层的职责，收敛在这里才不会被新接口绕过。
+ *   ex.primary 仍然保留，用于「跨请求也要强一致」的少数场景（如地址列表）。
+ */
+const writeCtx = new AsyncLocalStorage();
+
+/** 标记当前请求已经写过库（不在请求作用域内时静默忽略，比如种子脚本） */
+function markWrote() {
+  const store = writeCtx.getStore();
+  if (store) store.wrote = true;
+}
+
+/** 当前请求是否已经写过库 */
+function hasWrote() {
+  const store = writeCtx.getStore();
+  return !!(store && store.wrote);
+}
+
+/** express 中间件：为每个请求开一个独立标记（必须挂在路由之前） */
+function requestScope() {
+  return (req, res, next) => writeCtx.run({ wrote: false }, next);
+}
+
 /* ------------------------------- 执行器 ------------------------------- */
 
 /**
@@ -215,7 +257,13 @@ const used = { primary: 0, replica: 0, fallback: 0 };
  */
 function buildRouter() {
   const exec = async (sql, params, forcePrimary) => {
-    const wantReplica = splitEnabled && !forcePrimary && isReadOnly(sql);
+    const readOnly = isReadOnly(sql);
+
+    // 写语句本身走主库，同时给「本请求」打上标记：
+    // 之后同一请求里的 SELECT 一律走主库，避免读到尚未同步的从库
+    if (!readOnly) markWrote();
+
+    const wantReplica = splitEnabled && !forcePrimary && readOnly && !hasWrote();
 
     if (wantReplica) {
       const node = pickReplica();
@@ -288,6 +336,11 @@ const ex = buildRouter();
  * 否则会跑到池里另一条连接上，那条语句就在事务之外执行，事务保护等于没做。
  */
 async function beginTransaction() {
+  // 事务只可能用于写（从库是只读的，写进去必然失败），
+  // 所以开事务等同于「本请求写过」，之后用 ex 做的读要走主库 ——
+  // 否则「事务里 INSERT + 事务外 SELECT 刚插的行」会读到从库的旧快照。
+  markWrote();
+
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -386,6 +439,9 @@ module.exports = {
   replicaPing,
   stats,
   isReadOnly,
+  requestScope,
+  markWrote,
+  hasWrote,
   cfg: writeCfg,
   readCfgs,
   readCfg: readCfgs[0] || null

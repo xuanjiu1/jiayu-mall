@@ -18,7 +18,15 @@ function readBody(body = {}) {
   };
 }
 
-router.get('/', wrap(async (req, res) => ok(res, await repo.listAddresses(ex, req.user.id))));
+/*
+ * 这里全部走主库（ex.primary），不用默认的读写路由。
+ *
+ * 地址是典型的「写完立刻要看」的数据：保存后前端马上重新拉一次列表，
+ * 而那次是**新请求**、没有「本请求写过」的标记，会落到从库上。
+ * 从库复制只要慢一点点，用户就会看到「刚填的地址没保存上」。
+ * 单个用户的地址最多 10 条，走主库的成本可以忽略。
+ */
+router.get('/', wrap(async (req, res) => ok(res, await repo.listAddresses(ex.primary, req.user.id))));
 
 router.post('/', wrap(async (req, res) => {
   const b = readBody(req.body);
@@ -35,11 +43,11 @@ router.post('/', wrap(async (req, res) => {
     return repo.insertAddress(tx, { ...b, userId: req.user.id });
   });
 
-  ok(res, await repo.getAddressById(ex, id), '地址已保存');
+  ok(res, await repo.getAddressById(ex.primary, id), '地址已保存');
 }));
 
 router.patch('/:id', wrap(async (req, res) => {
-  const row = await repo.findAddress(ex, req.params.id, req.user.id);
+  const row = await repo.findAddress(ex.primary, req.params.id, req.user.id);
   if (!row) return bad(res, '地址不存在', 404);
 
   const b = readBody({ ...row, ...req.body, isDefault: req.body?.isDefault ?? row.is_default });
@@ -52,7 +60,7 @@ router.patch('/:id', wrap(async (req, res) => {
     await repo.updateAddress(tx, row.id, b);
   });
 
-  ok(res, await repo.getAddressById(ex, row.id), '地址已更新');
+  ok(res, await repo.getAddressById(ex.primary, row.id), '地址已更新');
 }));
 
 router.delete('/:id', wrap(async (req, res) => {

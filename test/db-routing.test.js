@@ -77,3 +77,53 @@ test('字符串字面量里出现 for update 会误判为主库（安全侧，�
   // 结果是"多走一次主库"，不影响正确性；反过来（漏判）才会出事
   assert.equal(isReadOnly("SELECT * FROM t WHERE note='for update'"), false);
 });
+
+/* ---------------- 请求级「已写过」标记（写后立即读的保护） ---------------- */
+
+const { requestScope, markWrote, hasWrote } = require('../server/db');
+
+/** 模拟一次 HTTP 请求：把 fn 放进 requestScope 的作用域里执行 */
+function inRequest(fn) {
+  const mw = requestScope();
+  return new Promise((resolve, reject) => {
+    mw({}, {}, () => Promise.resolve().then(fn).then(resolve, reject));
+  });
+}
+
+test('请求作用域外标记为 false，markWrote 不抛错', () => {
+  assert.equal(hasWrote(), false);
+  assert.doesNotThrow(() => markWrote());   // 种子脚本、定时任务没有作用域
+  assert.equal(hasWrote(), false);
+});
+
+test('请求内初始未写，写过之后变 true', async () => {
+  await inRequest(() => {
+    assert.equal(hasWrote(), false);
+    markWrote();
+    assert.equal(hasWrote(), true);
+  });
+});
+
+test('每个请求的作用域互相独立，不会串味', async () => {
+  let other;
+
+  // A 请求写了一次
+  await inRequest(() => markWrote());
+
+  // B 请求是全新的作用域，必须从 false 开始（否则会把 A 的写当成自己的）
+  await inRequest(() => {
+    other = hasWrote();
+  });
+
+  assert.equal(other, false, 'B 请求不该继承 A 请求的写标记');
+});
+
+test('并发请求之间互不干扰', async () => {
+  const results = await Promise.all([
+    inRequest(async () => { markWrote(); await new Promise(r => setTimeout(r, 5)); return hasWrote(); }),
+    inRequest(async () => { await new Promise(r => setTimeout(r, 1)); return hasWrote(); })
+  ]);
+
+  assert.equal(results[0], true, '写过的那条请求应为 true');
+  assert.equal(results[1], false, '没写过的并发请求不该被影响');
+});

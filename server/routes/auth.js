@@ -171,7 +171,9 @@ router.post('/register', rateLimit({ max: 8, message: '注册过于频繁，请�
     createdAt: new Date().toISOString()
   });
 
-  const user = await repo.findById(ex, id);
+  // 回读自己刚插入的行必须走主库：从库可能还没应用这条 binlog，
+  // 拿到 undefined 就会在下一行 user.id 上抛 TypeError（表现为 500，但账号其实建成了）
+  const user = await repo.findById(ex.primary, id);
   ok(res, { token: sign({ uid: user.id }), user: publicUser(user) }, '注册成功');
 }));
 
@@ -233,7 +235,7 @@ router.patch('/me', auth, wrap(async (req, res) => {
   if (nickname && nickname.length < 2) return bad(res, '昵称至少 2 个字符');
 
   await repo.updateProfile(ex, req.user.id, { nickname, avatar });
-  ok(res, await repo.findById(ex, req.user.id), '资料已更新');
+  ok(res, await repo.findById(ex.primary, req.user.id), '资料已更新');
 }));
 
 /**

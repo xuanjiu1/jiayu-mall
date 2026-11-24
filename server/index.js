@@ -4,8 +4,10 @@
  */
 const path = require('path');
 const express = require('express');
+const db = require('./db');
 const { expirePendingOrders } = require('./lib/orders');
 const { ensureIndex } = require('./lib/search');
+const { withPeerFallback } = require('./lib/uploads-serve');
 const { createShutdown, attachSignals } = require('./lib/shutdown');
 const { AppError, wrap } = require('./lib/http');
 
@@ -14,6 +16,14 @@ const PORT = process.env.PORT || 3000;
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+
+/*
+ * 请求级「写过库」标记，必须在所有路由之前挂。
+ * 作用：同一请求里写过之后再 SELECT 一律走主库，
+ * 否则「注册后回读自己那行」会读到复制延迟的从库，拿到 undefined 直接 500。
+ * 只挂在 /api 下：静态资源不碰数据库，没必要为每个 .js 请求开作用域。
+ */
+app.use('/api', db.requestScope());
 
 // 评价带图上传：图片以 data URL 放在 JSON 里，需要更大的体积上限。
 // 只对这条路径放宽，其他接口仍是 128kb —— 别为了一个功能把整个攻击面放大。
@@ -47,6 +57,15 @@ const STATIC_OPTS = { extensions: ['html'], etag: true, maxAge: 0 };
 
 app.use('/merchant', express.static(path.join(PUBLIC, 'merchant'), STATIC_OPTS));
 app.use('/admin', express.static(path.join(PUBLIC, 'admin'), STATIC_OPTS));
+
+/*
+ * 用户上传的文件（头像 / 店铺图标 / 评价晒图）。
+ * 双机形态下两台磁盘不共享，本机没有就向对端要一次，避免「一半概率破图」。
+ * 未配置 UPLOADS_PEER 时（单机 / 本地预览）退化为普通静态服务。
+ * 必须排在通用静态中间件之前，否则请求会被下面那条直接 404 掉。
+ */
+app.use('/uploads', withPeerFallback(express.static(path.join(PUBLIC, 'uploads'), STATIC_OPTS)));
+
 app.use(express.static(PUBLIC, STATIC_OPTS));
 
 /* 旧入口兼容：书签和外部链接里还有 /admin.html */

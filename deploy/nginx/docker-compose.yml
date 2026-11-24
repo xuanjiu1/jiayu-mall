@@ -25,6 +25,10 @@ services:
     image: 172.25.128.1/dockerhub/library/nginx:1.27-alpine  # 走内网 Harbor 代理缓存
     container_name: nginx
     restart: always
+    environment:
+      # 让 access/error 日志和 Expires 头用本地时间。
+      # 不设的话容器默认 UTC，日志里 17:04 实际是凌晨 01:04，排查时容易看错。
+      TZ: Asia/Shanghai
     ports:
       - "${HTTP_PORT:-80}:80"
       # 443 由本容器终结 TLS；证书目录见下方 volumes

@@ -91,7 +91,7 @@
 | 趋势图统一 | `public/js/chart.js`、`merchant.js`、`admin.js` | 商家端与平台端共用一套：≤10 个点画柱状、长周期画折线，Y 轴整刻度 + 悬停浮层；不再两处各写一份 |
 | 列表分页 | `public/js/views/list.js`、`public/css/shop.css` | 每页 20 件（2/4/5 列都能排满）、补页码与「第 x / y 页」、落单卡片跨两列 |
 | 购物车与售后 | `public/js/views/cart.js`、`orders.js` | 数量控件重排、结算条分两行、评价与退款弹窗；后端接口本就有，这次只修前端布局与竞态 |
-| 上传目录独立卷 | `docker-compose.yml`、`.dockerignore` | 新增 `uploads-data:/app/public/uploads`；不挂卷的话发版重建容器会把头像/店铺图标/晒图全部清空 |
+| 上传目录持久化 | `docker-compose.yml`、`deploy/ha/docker-compose.app.yml`、`.dockerignore` | 单机形态用命名卷 `uploads-data`；**双机形态下被 app.yml 的 bind mount `/data/uploads` 覆盖**（同一 target，后者胜）。两种形态都不会因重建容器丢图 |
 
 ### 2.2 上线步骤（下次接着做）
 
@@ -100,31 +100,48 @@
 git add -A && git commit -m "..." && git push
 
 # 2) node1：拉代码、构建、推 Harbor（tag 用新 commit sha，别用 latest）
-cd /data/jiayu && git pull
+#    ⚠️ 部署目录是 /opt/jiayu（不是 /data/jiayu）
+cd /opt/jiayu && git pull
 SHA=$(git rev-parse --short HEAD)
-docker build -t 172.25.128.1:80/jiayu/jiayu-mall:$SHA .
+docker build --build-arg BASE_IMAGE=172.25.128.1:80/dockerhub/library/node:22-alpine \
+  -t 172.25.128.1:80/jiayu/jiayu-mall:$SHA .
 docker push 172.25.128.1:80/jiayu/jiayu-mall:$SHA
 
 # 3) node2：拉同一 digest
 docker pull 172.25.128.1:80/jiayu/jiayu-mall:$SHA
 
 # 4) 两台：改 .env 的 APP_IMAGE 为新 sha，重建 app
-docker compose up -d --no-deps app
-#    注意：这一版新增了 uploads-data 卷，up 时会自动创建；
-#    不要用 docker restart，restart 不会应用新的卷与字段配置。
+#    ⚠️ 必须叠加三个文件 + --no-deps。只用根 compose 会导致 app 去连
+#       compose 内置的 mysql（MYSQL_HOST=mysql），而真实库在宿主机 IP 上，
+#       现象是 "getaddrinfo ENOTFOUND mysql" 反复重启。
+docker compose -f docker-compose.yml \
+               -f deploy/ha/docker-compose.ha.yml \
+               -f deploy/ha/docker-compose.app.yml \
+               up -d --no-deps app
+#    不要用 docker restart：restart 不会应用新的镜像 tag 与环境变量。
+#    双机形态还要在各自 .env 里配对端地址，否则图片会轮流 404：
+#      node1 → UPLOADS_PEER=http://172.25.133.217:3000
+#      node2 → UPLOADS_PEER=http://172.25.133.216:3000
 
-# 5) 两台：reload 入口层（这一版把 CSS/JS 从 expires 1h 改成协商缓存）
-docker exec nginx nginx -t && docker exec nginx nginx -s reload
+# 5) 两台：让入口层重新加载配置
+#    ⚠️ 必须 restart，不能用 nginx -s reload。
+#    nginx.conf 是**单文件挂载**（../nginx.conf:/etc/nginx/conf.d/default.conf）。
+#    git pull 用「rename 覆盖」更新文件 → inode 变了，容器里那条挂载还指着旧 inode，
+#    reload 读到的仍是旧内容（而且 nginx -t 会正常通过，看起来"已生效"）。
+#    restart 会在启动时重新解析挂载路径，才真正拿到新文件。
+docker restart nginx
 
 # 6) 验证
+docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
+               -f deploy/ha/docker-compose.app.yml ps
 curl -s https://jiayu.xiaojia.online/api/health/ready          # 应 403（对外保护，正常）
-docker exec app wget -qO- http://127.0.0.1:3000/api/health/ready | head -c 200
-docker exec app ls -ld /app/public/uploads                     # 卷挂上了，owner 应为 node
+docker exec jiayu-app-1 wget -qO- http://127.0.0.1:3000/api/health/ready | head -c 300
+docker exec jiayu-app-1 ls -ld /app/public/uploads             # 应指向 /data/uploads，owner 1000
 curl -sI https://jiayu.xiaojia.online/css/shop.css | grep -i cache-control   # 应为 no-cache
 ```
 
-上线后第一件事：登录后在「个人中心 → 账户资料」传一张头像，然后 `docker compose up -d --no-deps app` 重建一次，
-确认头像还在 —— 这是验证 uploads 卷生效最直接的办法。
+上线后第一件事：登录后在「个人中心 → 账户资料」传一张头像，再用上面第 4 步的命令重建一次 app，
+确认头像还在 —— 这是验证上传目录持久化生效最直接的办法。
 
 ### 2.3 三个必须注意的点
 
@@ -147,6 +164,56 @@ curl -sI https://jiayu.xiaojia.online/css/shop.css | grep -i cache-control   # �
 2. **新字段自动迁移，不用手工执行**。`users.avatar` 从 `VARCHAR(16)` 放宽到 255 由 `server/db/init.js` 在应用启动时完成，日志里会出现 `[db] users.avatar 已放宽到 255`。没看到这行说明迁移没跑到，要去查启动日志。
 
 3. **二维码地址自动跟随域名**。`originOf()` 取 `req.protocol + host`，nginx 已配 `proxy_set_header Host $host` 和 `X-Forwarded-Proto`，所以线上生成的码是 `https://jiayu.xiaojia.online/#/qr/xxx`，不需要手工指定。要强制固定再加 `PUBLIC_ORIGIN` 环境变量。
+
+### 2.4 首次上线后发现并修复的两个问题（2026-11-25）
+
+上线（`417b11f`）后验收时暴露了两个**只在双机 + 读写分离环境下才会出现**的问题，已在本版修复。
+
+**① 注册报「服务器开小差了」，但账号其实建成了；地址保存后列表里没有**
+
+根因是读写分离下的「写后立即读」：写走 node3 主库，紧接着的 SELECT 按默认规则走从库，
+而从库的 binlog 还没应用那条新记录，于是：
+
+```
+register:  INSERT(主库) ✅ → findById(从库) 返回 undefined → user.id 抛 TypeError → 500
+addresses: INSERT(主库) ✅ → getAddressById(从库) 返回 undefined → 前端拿不到新地址
+```
+
+修复分两层（`server/db/index.js` + `server/index.js` + `routes/auth.js` + `routes/addresses.js`）：
+
+- **请求级「已写过」标记**（`AsyncLocalStorage`）：`app.use('/api', db.requestScope())` 给每个请求开作用域；
+  `exec()` 遇到非只读语句就 `markWrote()`，`beginTransaction()` 同样标记；
+  标记为真之后，同一请求内的 SELECT 一律走主库。这样以后新写的接口不会重踩这个坑，不用逐个标注。
+- **`ex.primary` 显式兜底**：地址列表/单条（前端保存后会立刻重新拉一次，属于**新请求**，
+  不带标记）和注册/改资料的两次回读，直接用 `ex.primary` 强制读主库。
+
+验证方式（不连真库，桩掉连接池）：纯读请求 → 从库 1 次；写后读 → 两次都落主库；请求外（定时任务）→ 仍走从库。
+
+**② `cache-control` 一直是 `max-age=3600`，改了 `expires -1` 没生效**
+
+不是配置写错，也不是命令错，是**单文件 bind mount 遇上 `git pull`**：
+git 用「写临时文件 + rename 覆盖」更新文件，inode 变了，容器里那条挂载还指着旧 inode。
+`nginx -s reload` 让 nginx 重读文件，读到的仍是旧内容，且 `nginx -t` 会正常通过 —— 看起来"已生效"。
+
+修法：`docker restart nginx`（启动时重新解析挂载路径）。同类风险的文件还有
+`deploy/ha/upstream.conf`、`deploy/mysql/source.cnf` / `replica.cnf`。
+规则：**凡是 git 改过的挂载文件，一律 restart 容器，不要只 reload。**
+长期解法是改成目录挂载（`../nginx-conf:/etc/nginx/conf.d`），文件怎么换都能读到。
+
+### 2.5 本地测不出来、只在线上出现的环境差异（本轮一并修复）
+
+| # | 现象 | 根因 | 修复 |
+|---|---|---|---|
+| ① | 头像/店铺图标/晒图**随机破图**，刷新前后不一样 | 两台上传目录不共享，而 nginx 的 upstream 是两台轮询：文件写在 A，图片请求轮到 B | `server/lib/uploads-serve.js` 的 `withPeerFallback`：本机没有就向 `UPLOADS_PEER` 取一次（两台各填**对方**内网地址） |
+| ② | 评价晒多张图时报错，浏览器看到 413 | `deploy/nginx.conf` 的 `client_max_body_size 2m` 小于 `/api/reviews` 的 6mb；两张 1MB 图转 base64 就超 | 上限改为 `8m` |
+| ③ | `docker logs` 里时间差 8 小时 | nginx 容器没设时区，日志走 UTC | `deploy/nginx/docker-compose.yml` 增加 `TZ: Asia/Shanghai` |
+
+同时核对过、**确认没有问题**的：时区（应用与 MySQL 都是 +08）、商品图（打进镜像，两台一致）、
+上传目录权限（两台都是 `1000:1000`）、证书域名、二维码地址、CSS/JS 协商缓存。
+
+**短信验证码是设计如此的，不是 bug**：`server/lib/verify-code.js` 里
+`SMS_ECHO` 在 `NODE_ENV=production` 下默认关闭，避免任何人拿到他人手机号的验证码直接登录。
+演示「短信登录」时临时在 `.env` 加 `SMS_ECHO=1` 重启 app，演示完**必须删掉**。
 
 ---
 

@@ -82,3 +82,26 @@ test('上限常量合理（防误改）', () => {
   assert.strictEqual(MAX_FILES, 3);
   assert.strictEqual(MAX_BYTES, 1.5 * 1024 * 1024);
 });
+
+/* ---------------- 上传文件读取兜底的路径校验 ---------------- */
+
+const { isSafeUploadUrl } = require('../server/lib/uploads-serve');
+
+test('放行正常的上传路径', () => {
+  assert.equal(isSafeUploadUrl('/uploads/avatars/user-3f2a1b.jpg'), true);
+  assert.equal(isSafeUploadUrl('/uploads/shops/shop-20261125.png'), true);
+  assert.equal(isSafeUploadUrl('/uploads/reviews/1730000000000-1.webp'), true);
+});
+
+test('拦掉目录穿越与非上传前缀', () => {
+  assert.equal(isSafeUploadUrl('/uploads/../../etc/passwd'), false);
+  assert.equal(isSafeUploadUrl('/uploads/avatars/../../server/index.js'), false);
+  assert.equal(isSafeUploadUrl('/api/health/ready'), false);
+  assert.equal(isSafeUploadUrl('/uploads/'), false);
+});
+
+test('拦掉可疑协议与双斜杠', () => {
+  assert.equal(isSafeUploadUrl('//evil.com/a.jpg'), false);
+  assert.equal(isSafeUploadUrl('/uploads//a.jpg'), false);
+  assert.equal(isSafeUploadUrl('/uploads/a b.jpg'), false);
+});

@@ -255,8 +255,11 @@ check('存在独立的读库连接池', dbSrc.includes('readPool'));
 check('未配置读库时退化为单库', dbSrc.includes('MYSQL_READ_HOST') && dbSrc.includes('splitEnabled'));
 check('读写判定是纯函数（可单测）', /function isReadOnly\(sql\)/.test(dbSrc));
 check('加锁读被排除在只读之外', dbSrc.includes('PRIMARY_HINT') && /for\\s\+update/.test(dbSrc));
+// 窗口给到 400：函数开头可能有说明性注释，150 字符会把注释算进去导致误报
 check('事务固定使用主库连接池',
-  /async function beginTransaction[\s\S]{0,150}pool\.getConnection/.test(dbSrc));
+  /async function beginTransaction[\s\S]{0,400}?pool\.getConnection/.test(dbSrc)
+  // 同时确认事务路径里没有出现从库（写了 replica 就说明连接选错了池）
+  && !/async function beginTransaction[\s\S]{0,400}?replica/i.test(dbSrc));
 check('从库故障时读降级主库', dbSrc.includes('REPLICA_DOWN') && dbSrc.includes('fallback'));
 check('就绪探针只上报从库状态、不参与判定',
   read('server/index.js').includes('replicaPing') && !/replica\.ok\s*\?\s*200/.test(read('server/index.js')));
