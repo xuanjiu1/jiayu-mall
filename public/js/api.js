@@ -57,6 +57,14 @@ export const api = {
   loginSms: (body) => request('/api/auth/login-sms', { method: 'POST', body }),
   me: () => request('/api/auth/me'),
   updateMe: (body) => request('/api/auth/me', { method: 'PATCH', body }),
+  /* 头像：前端先压到 240×240，再以 data URL 提交，返回可存的图片地址 */
+  uploadAvatar: (image) => request('/api/auth/avatar', { method: 'POST', body: { image } }),
+
+  /* 扫码登录：出码 → 轮询 → （手机端）确认 */
+  qrTicket: () => request('/api/qr/ticket', { method: 'POST' }),
+  qrStatus: (ticket) => request(`/api/qr/status?ticket=${encodeURIComponent(ticket)}`),
+  qrConfirm: (ticket) => request('/api/qr/confirm', { method: 'POST', body: { ticket } }),
+  qrCancel: (ticket) => request('/api/qr/cancel', { method: 'POST', body: { ticket } }),
 
   cart: () => request('/api/cart'),
   addCart: (body) => request('/api/cart', { method: 'POST', body }),

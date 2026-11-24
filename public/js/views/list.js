@@ -2,6 +2,19 @@
 import { api } from '../api.js';
 import { productCard, skeletonGrid, $, $$, esc, emptyState } from '../ui.js';
 
+/** 数字兜底：字段缺失时不要打出 NaN / undefined */
+const toNum = (v, dft = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : dft;
+};
+
+/*
+ * 每页 20 件。
+ * 以前是 15：手机端两列排下来最后一行只剩一张卡，孤零零挂在左半边；
+ * 20 能被 2/4/5 整除，两列、四列、五列的桌面/平板/手机排版都能排满整行。
+ */
+const PAGE_SIZE = 20;
+
 const SORTS = [
   { key: 'relevance', label: '相关度' },
   { key: 'default', label: '综合' },
@@ -105,7 +118,7 @@ export default async function ListView(root, params, query) {
   async function load() {
     area.innerHTML = skeletonGrid(10);
     pager.innerHTML = '';
-    const res = await api.products({ ...state, size: 15 });
+    const res = await api.products({ ...state, size: PAGE_SIZE });
     $('#resultCount', root).innerHTML = `共 <b>${res.total}</b> 件商品`;
 
     if (!res.list.length) {
@@ -117,16 +130,28 @@ export default async function ListView(root, params, query) {
     }
     area.innerHTML = `<div class="product-grid">${res.list.map((p, i) => productCard(p, { index: i })).join('')}</div>`;
 
-    const pages = res.pages;
+    /*
+     * 页数兜底：接口没给 pages 时自己算。
+     * 之前在只返回 { list, total } 的环境里，pages 是 undefined，
+     * 页码按钮一个都渲染不出来 —— 页面上只剩「上一页 / 下一页」。
+     */
+    const total = toNum(res.total, res.list.length);
+    const pages = Math.max(1, toNum(res.pages) || Math.ceil(total / PAGE_SIZE));
+    const cur = Math.min(pages, Math.max(1, toNum(res.page) || state.page || 1));
+
     const around = [];
     for (let i = 1; i <= pages; i++) {
-      if (i === 1 || i === pages || Math.abs(i - res.page) <= 1) around.push(i);
+      if (i === 1 || i === pages || Math.abs(i - cur) <= 1) around.push(i);
       else if (around[around.length - 1] !== '...') around.push('...');
     }
+
     pager.innerHTML = `<div class="pagination">
-      <button data-page="${res.page - 1}" ${res.page <= 1 ? 'disabled' : ''}>上一页</button>
-      ${around.map(n => n === '...' ? '<button disabled>…</button>' : `<button data-page="${n}" class="${n === res.page ? 'on' : ''}">${n}</button>`).join('')}
-      <button data-page="${res.page + 1}" ${res.page >= pages ? 'disabled' : ''}>下一页</button>
+      <button data-page="${cur - 1}" ${cur <= 1 ? 'disabled' : ''}>上一页</button>
+      ${around.map(n => n === '...'
+        ? '<button disabled class="pg-gap">…</button>'
+        : `<button data-page="${n}" class="${n === cur ? 'on' : ''}">${n}</button>`).join('')}
+      <button data-page="${cur + 1}" ${cur >= pages ? 'disabled' : ''}>下一页</button>
+      <span class="pg-info">第 <b>${cur}</b> / ${pages} 页</span>
     </div>`;
   }
 

@@ -62,14 +62,18 @@ export function modal({ title, body, footer = '', onMount, width }) {
     </div>`;
   root.appendChild(mask);
   const close = () => {
+    // 必须解绑：只在按 Esc 时移除的话，每开关一次弹窗就多留一个监听器
+    document.removeEventListener('keydown', onKey);
     mask.style.opacity = '0';
     setTimeout(() => mask.remove(), 180);
   };
+  function onKey(e) {
+    if (e.key === 'Escape') close();
+  }
+
   mask.querySelector('.x').onclick = close;
   mask.addEventListener('click', e => { if (e.target === mask) close(); });
-  document.addEventListener('keydown', function onKey(e) {
-    if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onKey); }
-  });
+  document.addEventListener('keydown', onKey);
   onMount?.(mask, close);
   return close;
 }
@@ -91,6 +95,7 @@ export function confirmDialog({ title = '提示', message = '', okText = '确定
  * 命名约定 p{id}-1.jpg → p{id}-t.jpg，由 scripts/prepare-product-images.py 生成。
  */
 const thumbOf = src => String(src || '').replace(/-1\.jpg$/, '-t.jpg');
+export { thumbOf };
 
 /**
  * 图片压缩：读文件 → canvas 缩放 → JPEG data URL
@@ -225,7 +230,23 @@ export function countdown(target, onTick) {
 }
 
 /** 数量步进器（需配合 data-qty 容器使用） */
+/**
+ * 数量控件的「− / ＋」。
+ *
+ * 这里必须做「同一个 root 只绑一次」：
+ * 购物车把 main 当 root 传进来，而路由切换只替换 main 的子节点、main 本身不销毁，
+ * 每进一次购物车就 addEventListener 一次 —— 进过两回之后点一下「＋」会加 2，
+ * 用户看到的就是「数量默认 +2」。
+ *
+ * 不用委托到 document：商品详情页有自己的 step 处理，
+ * 全局再绑一次会和它叠加，详情页也会变成 +2。
+ */
+const qtyBoundRoots = new WeakSet();
+
 export function bindQty(root) {
+  if (!root || qtyBoundRoots.has(root)) return;
+  qtyBoundRoots.add(root);
+
   root.addEventListener('click', e => {
     const btn = e.target.closest('[data-step]');
     if (!btn) return;

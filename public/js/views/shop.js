@@ -2,6 +2,16 @@
 import { api } from '../api.js';
 import { productCard, skeletonGrid, num, $, $$, esc, emptyState } from '../ui.js';
 
+/**
+ * 店铺 logo 渲染。
+ * 商家可以在工作台上传自定义图标，存的是 /uploads/shops/xxx.jpg；
+ * 没上传时仍是 emoji。直接 esc 输出会把路径当成文字显示出来。
+ */
+function logoHtml(v) {
+  const s = String(v || '🏪');
+  return /^\/uploads\//.test(s) ? `<img src="${esc(s)}" alt="店铺图标">` : esc(s);
+}
+
 export default async function ShopView(root, params, query) {
   const name = decodeURIComponent(params.name || '');
   const cat = query.get('category') || '';
@@ -33,7 +43,7 @@ export default async function ShopView(root, params, query) {
 
     <section class="shop-hero"${cover ? ` style="--cover:url('${cover}')"` : ''}>
       <div class="shop-hero-inner">
-        <div class="shop-avatar">${esc(data.logo || '🏪')}</div>
+        <div class="shop-avatar">${logoHtml(data.logo)}</div>
         <div class="shop-main">
           <h1>${esc(name)} <span class="shop-badge">官方旗舰店</span></h1>
           <p class="shop-intro">${esc(data.intro)}</p>

@@ -5,8 +5,9 @@ import { productCard, countdown, priceParts, money, $, esc, num, skeletonGrid } 
 export default async function SeckillView(root) {
   root.innerHTML = `<div class="page">${skeletonGrid(4)}</div>`;
   const home = await api.home();
-  const items = home.seckill.items;
-  const endAt = home.seckill.endAt;
+  // 后端理论上一定带 seckill 字段，但接口一改版这里就会白屏，取值统一兜一层
+  const items = home?.seckill?.items || [];
+  const endAt = home?.seckill?.endAt || null;
 
   root.innerHTML = `
   <div class="page page-enter">

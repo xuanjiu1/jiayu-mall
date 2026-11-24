@@ -1,85 +1,318 @@
-/* 登录 / 注册（密码登录 · 短信验证码登录 · 自适应图形验证码） */
+/* 登录 / 注册：左侧扫码（淘宝/京东式）+ 右侧密码 / 短信 */
 import { api, auth } from '../api.js';
-import { toast, refreshCartBadge, $ } from '../ui.js';
+import { toast, refreshCartBadge, $, $$, esc } from '../ui.js';
+
+const QR_POLL_MS = 2000;       // 轮询间隔：2 秒内确认能被感知，又不会打爆接口
+const QR_WARN_LEFT = 10;       // 剩余秒数低于这个值就提示「即将失效」
+
+/**
+ * 登录标识：11 位手机号，或字母开头的内部账号（如 jiayu）。
+ *
+ * 注册只收手机号，但种子里的运营/测试账号是字母账号，
+ * 之前前端写死 /^1[3-9]\d{9}$/ 把它们全挡在门外 —— 后端能认，前端先拒了。
+ */
+const isPhone = v => /^1[3-9]\d{9}$/.test(v);
+const isAccount = v => isPhone(v) || /^[a-zA-Z][a-zA-Z0-9_]{2,19}$/.test(v);
 
 export default async function LoginView(root, params, query) {
   const redirect = query.get('redirect') || '#/';
   let mode = query.get('mode') === 'register' ? 'register' : 'login';
   let way = 'password';        // password | sms
-  let captchaId = '';          // 当前图形验证码的服务端 id
+
+  let captchaId = '';
   let smsTimer = null;
 
+  /* 扫码相关状态 */
+  let qrTicketId = '';
+  let qrPollTimer = null;
+  let qrCountTimer = null;
+  let qrLeft = 0;
+  let qrPhase = 'loading';     // loading | pending | confirmed | expired | error
+  let destroyed = false;
+
   root.innerHTML = `
-  <div class="login-wrap page-enter">
-    <div class="login-hero">
-      <h2>好物<span>次日达</span><br>品质生活一站购齐</h2>
-      <p>8 大品类 · 40+ 精选好物 · 满 99 包邮<br>正品保障，七天无理由退换</p>
-      <div class="points">
-        <div>🛡️ 正品保障</div><div>⚡ 极速退款</div><div>🚚 211 限时达</div>
+  <div class="login-page page-enter">
+    <div class="login-banner">
+      <div class="lb-text">
+        <b>登录领限时福利</b>
+        <span>新人首单立减 · 每日签到得积分</span>
+      </div>
+      <div class="lb-perks">
+        <span>🎁 5 元无门槛红包</span>
+        <span>⚡ 1 分钱抢购</span>
+        <span>🏅 每日领积分</span>
       </div>
     </div>
 
-    <div class="login-card">
-      <div class="login-tabs" id="loginTabs">
-        <button data-mode="login" class="${mode === 'login' ? 'on' : ''}">登录</button>
-        <button data-mode="register" class="${mode === 'register' ? 'on' : ''}">注册</button>
+    <div class="login-card" id="loginCard">
+      <div class="login-card-head">
+        <a href="#" class="lc-link" id="bizLogin">企业用户登录 ›</a>
       </div>
 
-      <div class="way-tabs" id="wayTabs" ${mode === 'login' ? '' : 'hidden'}>
-        <button type="button" data-way="password" class="on">密码登录</button>
-        <button type="button" data-way="sms">短信验证码登录</button>
-      </div>
+      <div class="login-body">
+        <!-- 左：扫码 -->
+        <section class="qr-side" id="qrSide">
+          <h2 class="qr-title">手机扫码安全登录</h2>
+          <p class="qr-sub">用手机相机扫码，在手机端确认即可登录</p>
 
-      <form id="authForm" autocomplete="on">
-        <div class="input-wrap"><span>📱</span><input id="phone" placeholder="请输入手机号" maxlength="11" inputmode="numeric" autocomplete="username"></div>
-
-        <div id="passwordField">
-          <div class="input-wrap"><span>🔒</span><input id="password" type="password" placeholder="请输入密码（至少 6 位）" autocomplete="current-password"></div>
-          <div id="extraField" ${mode === 'register' ? '' : 'hidden'}>
-            <div class="input-wrap"><span>🙂</span><input id="nickname" placeholder="给自己起个昵称（选填）" maxlength="16"></div>
-          </div>
-        </div>
-
-        <div class="captcha-row" id="captchaRow" hidden>
-          <div class="input-wrap">
-            <span>🛡️</span>
-            <input id="captchaCode" placeholder="输入右侧图形验证码" maxlength="8" autocomplete="off" spellcheck="false">
-          </div>
-          <button type="button" class="captcha-img" id="captchaImg" title="看不清？点击换一张">
-            <span class="captcha-loading">加载中…</span>
-          </button>
-        </div>
-
-        <div id="smsField" hidden>
-          <div class="captcha-row">
-            <div class="input-wrap">
-              <span>✉️</span>
-              <input id="smsCode" placeholder="6 位短信验证码" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+          <div class="qr-frame" id="qrFrame">
+            <div class="qr-img" id="qrImg"><div class="qr-loading">二维码加载中…</div></div>
+            <div class="qr-mask" id="qrMask" hidden>
+              <span class="qr-mask-icon">⌛</span>
+              <b id="qrMaskText">二维码已失效</b>
+              <button type="button" class="qr-refresh" id="qrRefresh">点击刷新</button>
             </div>
-            <button type="button" class="sms-btn" id="smsBtn">获取验证码</button>
           </div>
-          <p class="field-hint" id="smsHint"></p>
-        </div>
 
-        <button class="btn btn-primary" type="submit" style="width:100%;margin-top:8px" id="submitBtn">
-          ${mode === 'login' ? '登 录' : '注 册 并 登 录'}
-        </button>
-      </form>
+          <p class="qr-tip" id="qrTip">二维码 <b id="qrLeft">--</b> 秒后失效</p>
+          <button type="button" class="qr-tutorial" id="qrTutorial">怎么扫码登录？</button>
+        </section>
 
-      <div class="demo-tip">
-        <span>演示账号</span>
-        <button id="fillDemo">13800138000 / 123456</button>
-        <span style="margin-left:auto">一键填入</span>
+        <div class="login-divider"></div>
+
+        <!-- 右：账号登录 -->
+        <section class="form-side">
+          <div class="login-tabs" id="loginTabs">
+            <button data-mode="login" class="${mode === 'login' ? 'on' : ''}">密码登录</button>
+            <button data-mode="sms" class="${mode === 'login' ? '' : 'on'}" data-register="1" style="display:none">注册</button>
+          </div>
+
+          <div class="way-tabs" id="wayTabs">
+            <button type="button" data-way="password" class="on">密码登录</button>
+            <button type="button" data-way="sms">短信登录</button>
+          </div>
+
+          <form id="authForm" autocomplete="off" novalidate>
+            <div class="lf-field">
+              <span class="lf-ico">📱</span>
+              <input id="phone" type="text" placeholder="手机号 / 账号" maxlength="20"
+                     autocomplete="off" autocapitalize="off" spellcheck="false"
+                     data-lpignore="true" data-form-type="other">
+            </div>
+
+            <div id="passwordField">
+              <div class="lf-field">
+                <span class="lf-ico">🔒</span>
+                <input id="password" type="password" placeholder="请输入登录密码"
+                       autocomplete="new-password" data-lpignore="true" data-form-type="other">
+              </div>
+              <div id="extraField" ${mode === 'register' ? '' : 'hidden'}>
+                <div class="lf-field">
+                  <span class="lf-ico">🙂</span>
+                  <input id="nickname" placeholder="给自己起个昵称（选填）" maxlength="16">
+                </div>
+              </div>
+            </div>
+
+            <div class="captcha-row" id="captchaRow" hidden>
+              <div class="lf-field">
+                <span class="lf-ico">🛡️</span>
+                <input id="captchaCode" placeholder="输入右侧图形验证码" maxlength="8" autocomplete="off" spellcheck="false">
+              </div>
+              <button type="button" class="captcha-img" id="captchaImg" title="看不清？点击换一张">
+                <span class="captcha-loading">加载中…</span>
+              </button>
+            </div>
+
+            <div id="smsField" hidden>
+              <div class="captcha-row">
+                <div class="lf-field">
+                  <span class="lf-ico">✉️</span>
+                  <input id="smsCode" placeholder="6 位短信验证码" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+                </div>
+                <button type="button" class="sms-btn" id="smsBtn">获取验证码</button>
+              </div>
+              <p class="field-hint" id="smsHint"></p>
+            </div>
+
+            <button class="login-submit" type="submit" id="submitBtn">
+              ${mode === 'login' ? '登 录' : '注 册 并 登 录'}
+            </button>
+          </form>
+
+          <div class="form-foot">
+            <button type="button" class="foot-link" id="toggleMode">${mode === 'login' ? '免费注册' : '已有账号，去登录'}</button>
+            <span class="foot-sep">|</span>
+            <a href="#/help/contact" class="foot-link" id="forgotPwd">忘记密码</a>
+          </div>
+
+          <p class="form-agree">登录即代表同意《用户协议》与《隐私政策》</p>
+        </section>
       </div>
     </div>
   </div>`;
+
+  /* ------------------------------ 扫码区逻辑 ------------------------------ */
+
+  /*
+   * 登录框不能被浏览器「自动填好」。
+   *
+   * 现象：打开登录页，右侧已经写着 jiayu / 123456 —— 这个域之前登录成功过，
+   * Chrome / Safari 的密码管理器按域名记下来又回填进去，autocomplete="off"
+   * 对它无效。用户看到的效果就是「内部人员账号自己弹出来了」，
+   * 像把测试账号写死在页面里，出现在正式环境是硬伤。
+   *
+   * 做法：初始 readonly（密码管理器不往只读框里写），聚焦 / 点按后解锁；
+   * 挂载后和首帧再各清一次，把已经写进去的值抹掉。
+   */
+  let formTouched = false;
+  root.addEventListener('input', () => { formTouched = true; }, true);
+
+  function lockAutofill() {
+    ['phone', 'password'].forEach(idName => {
+      const el = root.querySelector(`#${idName}`);
+      if (!el || document.activeElement === el) return;   // 用户正在输入就别动
+      el.value = '';
+      el.readOnly = true;
+      const unlock = () => { el.readOnly = false; };
+      el.addEventListener('focus', unlock, { once: true });
+      el.addEventListener('pointerdown', unlock, { once: true });
+    });
+  }
+
+  lockAutofill();
+  requestAnimationFrame(lockAutofill);
+  setTimeout(() => {
+    if (formTouched) return;
+    const p1 = root.querySelector('#phone');
+    const p2 = root.querySelector('#password');
+    if (p1) p1.value = '';
+    if (p2) p2.value = '';
+  }, 320);
+
+  const qrImg = $('#qrImg', root);
+  const qrMask = $('#qrMask', root);
+  const qrMaskText = $('#qrMaskText', root);
+  const qrTip = $('#qrTip', root);
+  const qrLeftEl = $('#qrLeft', root);
+
+  function stopQrTimers() {
+    clearTimeout(qrPollTimer);
+    clearInterval(qrCountTimer);
+    qrPollTimer = null;
+    qrCountTimer = null;
+  }
+
+  function showQrMask(text) {
+    qrMaskText.textContent = text;
+    qrMask.hidden = false;
+    qrTip.hidden = true;
+  }
+
+  function hideQrMask() {
+    qrMask.hidden = true;
+    qrTip.hidden = false;
+  }
+
+  function tickLeft() {
+    qrLeft -= 1;
+    if (qrLeftEl) qrLeftEl.textContent = String(Math.max(0, qrLeft));
+    if (qrLeft <= 0) {
+      clearInterval(qrCountTimer);
+      qrPhase = 'expired';
+      showQrMask('二维码已失效');
+      return;
+    }
+    // 快过期时把提示变色，给用户一个「该扫了」的信号
+    if (qrTip) qrTip.classList.toggle('warn', qrLeft <= QR_WARN_LEFT);
+  }
+
+  async function loadQr() {
+    stopQrTimers();
+    qrPhase = 'loading';
+    hideQrMask();
+    qrImg.innerHTML = '<div class="qr-loading">二维码加载中…</div>';
+    if (qrTip) qrTip.classList.remove('warn');
+
+    try {
+      const r = await api.qrTicket();
+      if (destroyed) return;
+      qrTicketId = r.ticket;
+      // 服务端返回的就是一段 SVG，直接内联 —— 不用图片请求，也不会被缓存成旧码
+      qrImg.innerHTML = r.svg;
+      qrLeft = r.expiresIn || 120;
+      if (qrLeftEl) qrLeftEl.textContent = String(qrLeft);
+      qrPhase = 'pending';
+      qrCountTimer = setInterval(tickLeft, 1000);
+      pollQr();
+    } catch (err) {
+      if (destroyed) return;
+      qrPhase = 'error';
+      qrImg.innerHTML = '<div class="qr-loading">二维码加载失败</div>';
+      showQrMask('二维码加载失败');
+      toast(err.message || '二维码加载失败', 'err');
+    }
+  }
+
+  async function pollQr() {
+    if (destroyed || qrPhase !== 'pending' || !qrTicketId) return;
+    try {
+      const s = await api.qrStatus(qrTicketId);
+      if (destroyed) return;
+
+      if (s.status === 'confirmed') {
+        qrPhase = 'confirmed';
+        stopQrTimers();
+        finishFromQr(s);
+        return;
+      }
+      if (s.status === 'expired' || s.status === 'invalid') {
+        qrPhase = 'expired';
+        stopQrTimers();
+        showQrMask('二维码已失效');
+        return;
+      }
+    } catch {
+      // 网络抖动不终止轮询：下一次 2 秒后重试即可
+    }
+    qrPollTimer = setTimeout(pollQr, QR_POLL_MS);
+  }
+
+  function finishFromQr(s) {
+    if (!s.token || !s.user) {
+      showQrMask('登录信息异常，请刷新重试');
+      return;
+    }
+    auth.token = s.token;
+    auth.user = s.user;
+    refreshCartBadge();
+    toast(`扫码登录成功，欢迎 ${s.user.nickname || ''}`, 'ok');
+    goAfterLogin(s.user);
+  }
+
+  /**
+   * 登录后去哪。
+   *
+   * 不再「管理员自动跳后台、商家自动跳工作台」。
+   * 三端会话是各自独立的（jy_token / jy_merchant_token / jy_admin_token），
+   * 在商城登录后跳过去，会立刻撞上那边的登录门 ——
+   * 用户刚看到「登录成功」又被要求登录一次，只会以为登录失败。
+   * 需要进后台，从页脚「管理员登录」或侧边栏入口，用对应账号登录即可。
+   */
+  function goAfterLogin() {
+    location.hash = redirect && redirect.startsWith('#') ? redirect : '#/';
+  }
+
+  $('#qrRefresh', root).addEventListener('click', () => {
+    hideQrMask();
+    loadQr();
+  });
+
+  $('#qrTutorial', root).addEventListener('click', () => {
+    toast('手机相机扫码 → 打开页面 → 点「确认登录」即可；手机需先登录过本站', 'ok');
+  });
+
+  $('#bizLogin', root).addEventListener('click', e => {
+    e.preventDefault();
+    toast('企业采购请联系 400-888-6688', 'ok');
+  });
+
+  /* ---------------------------- 账号表单逻辑 ---------------------------- */
 
   const submitText = () => {
     if (mode === 'register') return '注 册 并 登 录';
     return way === 'sms' ? '登 录（短信）' : '登 录';
   };
-
-  /* ---------------------------- 验证码相关 ---------------------------- */
 
   async function refreshCaptcha() {
     const box = $('#captchaImg', root);
@@ -135,19 +368,37 @@ export default async function LoginView(root, params, query) {
     }, 1000);
   }
 
-  /* ------------------------------ 交互绑定 ------------------------------ */
+  /* 注册模式：左侧扫码换成引导文案，右侧换成注册表单 */
+  function applyMode(next) {
+    mode = next;
+    root.querySelectorAll('#loginTabs button[data-mode]').forEach(b => {
+      if (b.dataset.mode === 'sms') return;
+      b.classList.toggle('on', next === 'login');
+    });
+    $('#extraField', root).hidden = next !== 'register';
+    $('#wayTabs', root).hidden = next === 'register';
+    $('#qrSide', root).hidden = next === 'register';
+    $('.login-divider', root).hidden = next === 'register';
+    $('#loginCard', root).classList.toggle('register-mode', next === 'register');
+    $('.login-page', root).classList.toggle('register-page', next === 'register');
+    $('#toggleMode', root).textContent = next === 'login' ? '免费注册' : '已有账号，去登录';
+    $('#submitBtn', root).textContent = next === 'register' ? '注 册 并 登 录' : submitText();
+    if (next === 'register') {
+      setWay('password');
+      if (!$('#captchaRow', root).hidden) refreshCaptcha();
+    } else {
+      loadQr();
+    }
+  }
 
   $('#loginTabs', root).addEventListener('click', e => {
     const btn = e.target.closest('button[data-mode]');
-    if (!btn) return;
-    mode = btn.dataset.mode;
-    root.querySelectorAll('#loginTabs button').forEach(b => b.classList.toggle('on', b === btn));
-    $('#extraField', root).hidden = mode !== 'register';
-    $('#wayTabs', root).hidden = mode === 'register';
-    if (mode === 'register') setWay('password');
-    $('#submitBtn', root).textContent = submitText();
-    // 已经触发过登录挑战的，切到注册时换一张新图（旧图已被消费或即将过期）
-    if (mode === 'register' && !$('#captchaRow', root).hidden) refreshCaptcha();
+    if (!btn || btn.dataset.mode === 'sms') return;
+    applyMode(btn.dataset.mode);
+  });
+
+  $('#toggleMode', root).addEventListener('click', () => {
+    applyMode(mode === 'login' ? 'register' : 'login');
   });
 
   $('#wayTabs', root).addEventListener('click', e => {
@@ -158,9 +409,15 @@ export default async function LoginView(root, params, query) {
 
   $('#captchaImg', root).addEventListener('click', refreshCaptcha);
 
+  $('#forgotPwd', root).addEventListener('click', e => {
+    e.preventDefault();
+    location.hash = '#/help/contact';
+      toast('密码找回请联系客服 400-888-6688', 'ok');
+  });
+
   $('#smsBtn', root).addEventListener('click', async () => {
     const phone = $('#phone', root).value.trim();
-    if (!/^1[3-9]\d{9}$/.test(phone)) return toast('请先填写正确的手机号', 'err');
+    if (!isPhone(phone)) return toast('短信登录需要 11 位手机号', 'err');
 
     const btn = $('#smsBtn', root);
     btn.disabled = true;
@@ -168,9 +425,15 @@ export default async function LoginView(root, params, query) {
     try {
       const r = await api.sendSms(phone);
       startCountdown(r.interval || 60);
-      // 演示环境把验证码显示出来，省得去翻服务端日志；生产环境不会下发这个字段
-      if (r.devCode) {
-        $('#smsHint', root).textContent = `演示环境验证码：${r.devCode}（生产环境走短信下发）`;
+      /*
+       * 服务端在未接短信通道时会回传 devCode。
+       * 只在本地/内网调试时回显——正式域名下把这串码打到页面上，
+       * 等于把登录凭据公开给任何人。
+       */
+      const isLocal = location.hostname === 'localhost'
+        || /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname);
+      if (r.devCode && isLocal) {
+        $('#smsHint', root).textContent = `本地调试验证码：${r.devCode}`;
         $('#smsCode', root).value = r.devCode;
       } else {
         $('#smsHint', root).textContent = `验证码已发送，${Math.round((r.ttl || 300) / 60)} 分钟内有效`;
@@ -186,33 +449,14 @@ export default async function LoginView(root, params, query) {
     }
   });
 
-  $('#fillDemo', root).onclick = () => {
-    setWay('password');
-    $('#phone', root).value = '13800138000';
-    $('#password', root).value = '123456';
-    toast('已填入演示账号', 'ok');
-  };
-
-  const finish = (res, isNew = false) => {
-    auth.token = res.token;
-    auth.user = res.user;
-    refreshCartBadge();
-    toast(`${isNew ? '注册' : '登录'}成功，欢迎 ${res.user.nickname}`, 'ok');
-    if (res.user.role === 'admin' && (!redirect || redirect === '#/' || redirect === '#/login')) {
-      location.href = '/admin/';
-      return;
-    }
-    if (res.user.role === 'merchant' && (!redirect || redirect === '#/' || redirect === '#/login')) {
-      location.href = '/merchant/';
-      return;
-    }
-    location.hash = redirect.startsWith('#') ? redirect : '#/';
-  };
-
   $('#authForm', root).addEventListener('submit', async e => {
     e.preventDefault();
     const phone = $('#phone', root).value.trim();
-    if (!/^1[3-9]\d{9}$/.test(phone)) return toast('请输入正确的手机号', 'err');
+    // 登录可以是内部账号，注册只认手机号 —— 用户名只能由种子数据创建
+    const validId = mode === 'register' ? isPhone(phone) : isAccount(phone);
+    if (!validId) {
+      return toast(mode === 'register' ? '注册需要使用 11 位手机号' : '请输入正确的手机号或账号', 'err');
+    }
 
     const btn = $('#submitBtn', root);
     btn.disabled = true;
@@ -223,7 +467,11 @@ export default async function LoginView(root, params, query) {
         const code = $('#smsCode', root).value.trim();
         if (!/^\d{6}$/.test(code)) throw new Error('请输入 6 位短信验证码');
         const res = await api.loginSms({ phone, code });
-        finish(res, res.isNew);
+        auth.token = res.token;
+        auth.user = res.user;
+        refreshCartBadge();
+        toast(`登录成功，欢迎 ${res.user.nickname}`, 'ok');
+        goAfterLogin(res.user);
         return;
       }
 
@@ -240,7 +488,11 @@ export default async function LoginView(root, params, query) {
       }
 
       const res = mode === 'login' ? await api.login(body) : await api.register(body);
-      finish(res, mode === 'register');
+      auth.token = res.token;
+      auth.user = res.user;
+      refreshCartBadge();
+      toast(`${mode === 'register' ? '注册' : '登录'}成功，欢迎 ${res.user.nickname}`, 'ok');
+      goAfterLogin(res.user);
     } catch (err) {
       // 服务端说「需要人机校验」：把验证码行亮出来并换一张新图
       if (err.payload?.needCaptcha) {
@@ -252,4 +504,22 @@ export default async function LoginView(root, params, query) {
       btn.textContent = submitText();
     }
   });
+
+  /* ------------------------------- 初始化 ------------------------------- */
+
+  if (mode === 'register') {
+    applyMode('register');
+  } else {
+    loadQr();
+  }
+
+  // 视图销毁时清理：停轮询、停倒计时、把未使用的码作废
+  return () => {
+    destroyed = true;
+    stopQrTimers();
+    clearInterval(smsTimer);
+    if (qrTicketId && qrPhase === 'pending') {
+      api.qrCancel(qrTicketId).catch(() => {});
+    }
+  };
 }
