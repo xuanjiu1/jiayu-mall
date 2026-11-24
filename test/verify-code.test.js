@@ -231,3 +231,26 @@ test('登录失败计数按 IP + 手机号隔离（不串号）', async () => {
   assert.strictEqual(await vc.needCaptcha('10.1.1.1', phone), true);
   assert.strictEqual(await vc.needCaptcha('10.2.2.2', phone), false);
 });
+
+/* ---------------- 验证码回传白名单 ---------------- */
+
+const { echoAllowed } = require('../server/lib/verify-code');
+
+test('开关关闭时任何号码都不回传', () => {
+  assert.equal(echoAllowed(false, new Set(['13800138000']), '13800138000'), false);
+  assert.equal(echoAllowed(false, new Set(), '13800138000'), false);
+});
+
+test('未配白名单时（仅限内网）所有号码都回传', () => {
+  assert.equal(echoAllowed(true, new Set(), '13512345678'), true);
+});
+
+test('配了白名单只回传名单内的号码', () => {
+  const wl = new Set(['13800138000', '13900139000']);
+  assert.equal(echoAllowed(true, wl, '13800138000'), true);
+  assert.equal(echoAllowed(true, wl, '13900139000'), true);
+  // 管理员账号等不在名单里 —— 这是防止任意账号被接管的关键
+  assert.equal(echoAllowed(true, wl, '18800000000'), false);
+  assert.equal(echoAllowed(true, wl, ''), false);
+  assert.equal(echoAllowed(true, wl, null), false);
+});

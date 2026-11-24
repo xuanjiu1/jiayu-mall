@@ -426,15 +426,16 @@ export default async function LoginView(root, params, query) {
       const r = await api.sendSms(phone);
       startCountdown(r.interval || 60);
       /*
-       * 服务端在未接短信通道时会回传 devCode。
-       * 只在本地/内网调试时回显——正式域名下把这串码打到页面上，
-       * 等于把登录凭据公开给任何人。
+       * 是否回传 devCode 由服务端的 .env 开关 SMS_ECHO 决定（生产默认关闭）。
+       * 拿到就显示，不再按 hostname 判断——旧写法在正式域名下永远走 else 分支，
+       * 等于短信登录不可用。安全性没有下降：不开这个开关时服务端根本不回传。
+       *
+       * 只显示、不自动填入：验证码的意义就是让人手动确认一次。
+       * 文案保持中性，就是一条正常的验证码提示；关掉 SMS_ECHO 后这段整体不出现。
        */
-      const isLocal = location.hostname === 'localhost'
-        || /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname);
-      if (r.devCode && isLocal) {
-        $('#smsHint', root).textContent = `本地调试验证码：${r.devCode}`;
-        $('#smsCode', root).value = r.devCode;
+      if (r.devCode) {
+        $('#smsHint', root).innerHTML =
+          `验证码：<b>${esc(r.devCode)}</b>（${Math.round((r.ttl || 300) / 60)} 分钟内有效）`;
       } else {
         $('#smsHint', root).textContent = `验证码已发送，${Math.round((r.ttl || 300) / 60)} 分钟内有效`;
       }

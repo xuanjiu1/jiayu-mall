@@ -59,3 +59,19 @@ services:
       # 生产默认 0：验证码只写日志、不回传前端（否则任何人可拿到他人验证码登录）
       # 答辩演示需要前端直接显示时，在 .env 里加一行 SMS_ECHO=1 并重启 app，演示完删掉
       SMS_ECHO: ${SMS_ECHO:-0}
+      # 配合 SMS_ECHO=1 使用：只有这些手机号会把验证码回传前端（逗号分隔）。
+      # 不配＝所有号码都回传，只适合内网；公网部署务必配白名单，
+      # 否则任何人都能给任意手机号（含管理员）要验证码并直接登录。
+      SMS_ECHO_PHONES: ${SMS_ECHO_PHONES:-}
+
+      # ---------- 验证码投递（邮件）----------
+      # 不配 = 只写日志（docker logs 里能看到码）。
+      # 配了 SMTP_HOST + SMS_MAIL_TO 之后，验证码会发到指定邮箱，真能收到。
+      # 465 端口用 SSL（SMTP_SECURE=1，QQ/163/企业邮箱都支持）；587 用 STARTTLS（SMTP_SECURE=0）。
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-1}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMS_MAIL_TO: ${SMS_MAIL_TO:-}

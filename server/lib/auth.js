@@ -6,6 +6,17 @@ const repoAuth = require('../repo/auth');
 const SECRET = process.env.MALL_SECRET || 'jiayu-mall-dev-secret';
 const TTL = 7 * 864e5;
 
+/*
+ * 兜底密钥只允许出现在本地开发环境。
+ * 生产环境漏配 MALL_SECRET 时，任何人都能用这个公开的字符串伪造任意用户令牌 ——
+ * 与其带着一个"能跑但谁都能登"的系统上线，不如直接拒绝启动。
+ * （compose 里的 ${MALL_SECRET:?} 已经拦了一层，这里是第二层。）
+ */
+if (process.env.NODE_ENV === 'production' && SECRET === 'jiayu-mall-dev-secret') {
+  console.error('[auth] 生产环境未设置 MALL_SECRET，令牌可被任意伪造，拒绝启动。');
+  process.exit(1);
+}
+
 function sign(payload) {
   const body = Buffer.from(JSON.stringify({ ...payload, exp: Date.now() + TTL })).toString('base64url');
   const sig = crypto.createHmac('sha256', SECRET).update(body).digest('base64url');

@@ -20,6 +20,7 @@
  */
 const crypto = require('crypto');
 const cache = require('../cache');
+const { sendMail } = require('./mailer');
 
 /* ------------------------------ 可调参数 ------------------------------ */
 
@@ -43,9 +44,35 @@ const CAPTCHA_MODE = (process.env.CAPTCHA_MODE || 'adaptive').toLowerCase();
 const CAPTCHA_THRESHOLD = envNum('CAPTCHA_THRESHOLD', 3);
 const LOGIN_FAIL_WINDOW_MS = envNum('LOGIN_FAIL_WINDOW_MS', 15 * 60 * 1000);
 
-// 非生产环境把短信码回传给前端，方便演示；生产环境必须关掉
+// 非生产环境把短信码回传给前端，方便本机调通链路；生产环境必须关掉
 const SMS_ECHO = process.env.SMS_ECHO === '1'
   || (process.env.SMS_ECHO !== '0' && process.env.NODE_ENV !== 'production');
+
+/**
+ * 允许回传验证码的手机号白名单（`SMS_ECHO_PHONES=13800138000,139...`）。
+ *
+ * 为什么要白名单：打开 SMS_ECHO 之后，任何人都能对**任意手机号**要一个验证码并拿到明文，
+ * 再用短信登录接口直接登进去 —— 包括管理员账号，等于整套鉴权形同虚设。
+ * 配了白名单就只剩名单内的号码会回传，其余号码依然走"验证码已发送"的正常流程。
+ * 不配则保持旧行为（只能在内网/本地这么用，公网环境一定要配）。
+ */
+const SMS_ECHO_PHONES = new Set(
+  String(process.env.SMS_ECHO_PHONES || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+);
+
+/** 这个号码能不能把验证码回传给前端（纯函数，便于单测） */
+function echoAllowed(echo, phones, phone) {
+  if (!echo) return false;
+  if (!phones || phones.size === 0) return true;
+  return phones.has(String(phone || '').trim());
+}
+
+function canEchoCode(phone) {
+  return echoAllowed(SMS_ECHO, SMS_ECHO_PHONES, phone);
+}
 
 /**
  * 去掉容易看错的字符：0/O、1/I/l、2/Z、5/S 这类在干扰线下极易输错，
@@ -261,12 +288,49 @@ async function checkCaptcha(id, input) {
 /* ------------------------------- 短信验证码 ------------------------------- */
 
 /**
- * 模拟短信投递。
- * 真实接入：把这里换成短信服务商的 API 调用（阿里云 dysmsapi / 腾讯云 SMS），
- * 并接上「发送失败要回滚限额」——否则服务商挂了会把当天额度白烧光。
+ * 投递通道：邮件优先，未配置时退回日志。
+ *
+ * 为什么用邮件而不是短信：国内短信通道要企业实名 + 签名 + 模板报备，个人申请不到；
+ * 邮件只要一个能开 SMTP 的邮箱（QQ/163/企业邮箱都行），零成本、真能收到。
+ *
+ * 收件人由 SMS_MAIL_TO 指定（可逗号分隔多个），内容里带着手机号后四位，
+ * 方便一个邮箱收多个演示账号的码。
+ *
+ * 接真实短信时，把 sendMail 换成服务商 API 即可，业务层（限额、校验）不用动。
  */
-function deliver(phone, code) {
+const SMTP = {
+  host: process.env.SMTP_HOST || '',
+  port: Number(process.env.SMTP_PORT || (process.env.SMTP_SECURE === '0' ? 587 : 465)),
+  secure: process.env.SMTP_SECURE !== '0',
+  user: process.env.SMTP_USER || '',
+  pass: process.env.SMTP_PASS || '',
+  from: process.env.SMTP_FROM || process.env.SMTP_USER || ''
+};
+const MAIL_TO = String(process.env.SMS_MAIL_TO || '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+/** 配了 SMTP_HOST 和收件人才真正发邮件，否则只打日志（本地开发零配置） */
+const MAIL_ON = !!(SMTP.host && MAIL_TO.length);
+
+async function deliver(phone, code) {
   const text = `【佳屿商城】您的验证码是 ${code}，${Math.round(SMS_TTL_MS / 60000)} 分钟内有效。请勿泄露给他人。`;
+
+  if (MAIL_ON) {
+    try {
+      await sendMail(SMTP, {
+        to: MAIL_TO,
+        subject: `【佳屿商城】验证码 ${code}（${maskPhone(phone)}）`,
+        text
+      });
+      console.log(`[sms] 邮件已发送 → ${MAIL_TO.join(', ')}（账号 ${maskPhone(phone)}）`);
+      return;
+    } catch (err) {
+      // 邮件挂了不能把登录整体打死：退回日志，运维仍能从 docker logs 里捞到码
+      console.error(`[sms] 邮件发送失败（${err.message}），本次改为写日志`);
+    }
+  }
+
   console.log(`[sms] → ${maskPhone(phone)}：${text}`);
 }
 
@@ -311,15 +375,15 @@ async function sendSmsCode(phone, ip) {
   await cache.incr(K.smsDaily(phone), 24 * 60 * 60 * 1000);
   if (ip) await cache.incr(K.smsIp(ip), 60 * 60 * 1000);
 
-  deliver(phone, code);
+  await deliver(phone, code);
 
   return {
     ok: true,
     ttl: Math.round(SMS_TTL_MS / 1000),
     interval: Math.round(SMS_INTERVAL_MS / 1000),
     dailyLeft: Math.max(0, SMS_DAILY_MAX - dailyUsed - 1),
-    // 演示环境回传，生产环境不下发（前端也就不会显示）
-    devCode: SMS_ECHO ? code : undefined
+    // 只有白名单内的号码才回传，前端据此决定是否显示（关闭时前端拿不到，自然不显示）
+    devCode: canEchoCode(phone) ? code : undefined
   };
 }
 
@@ -391,6 +455,8 @@ module.exports = {
   hourKey,
   humanDuration,
   failureMessage,
+  canEchoCode,
+  echoAllowed,
 
   // 业务能力
   issueCaptcha,

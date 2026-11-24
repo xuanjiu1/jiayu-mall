@@ -1746,45 +1746,16 @@ body.is-scrolled .promo-card { display: none; }
   .hs-item { min-height: 0; }
 
   /*
-   * 分类列在移动端变成 4 列九宫格（8 个分类排两行）。
-   * 桌面用的是「电脑 / 配件 / 办公 / 文具」这种多词组长名，
-   * 放进 4 分之一的格子必然重叠成乱码 —— 所以这里换成 4 字短名，
-   * 由 .rn-long / .rn-short 两个节点切换，不用改数据。
+   * 手机上不要「左栏分类」这一块。
+   *
+   * 桌面端它是左侧竖排分类（配合右键/悬浮用），但手机上没有悬浮这回事，
+   * 而它下方紧跟着的 .cat-nav（圆形图标九宫格）已经把同样的分类又列了一遍，
+   * 结果是同一个页面出现两组「数码家电 / 服饰鞋包」，第二组还多了
+   * 限时秒杀和领券中心 —— 用户看到的就是「两个一样的模块，只有一个有用」。
+   *
+   * 统一保留 .cat-nav（信息更全、入口更多），这里直接收掉。
    */
-  .cat-rail {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    order: 4;
-    padding: 6px 2px 10px;
-    height: auto;
-    border-radius: 10px;
-    gap: 0;
-  }
-  /* 特异性要压过 .cat-rail .cr-pin，否则显示不出来 */
-  .cat-rail .cr-pin,
-  .cat-rail .cr-tabs { display: none; }
-  .cat-rail .cr-item {
-    width: auto;
-    height: auto;
-    flex-direction: column;
-    justify-content: center;
-    gap: 6px;
-    padding: 12px 2px;
-    border-left: 0;
-    border-radius: 10px;
-    text-align: center;
-  }
-  .cat-rail .cr-item:hover { background: transparent; }
-  .cat-rail .ico { width: 22px; height: 22px; }
-  .cat-rail .ico svg { width: 22px; height: 22px; }
-  .cat-rail .cr-name {
-    flex: none;
-    font-size: 12px;
-    letter-spacing: 0;
-    white-space: nowrap;
-  }
-  .cat-rail .rn-long { display: none; }
-  .cat-rail .rn-short { display: inline; }
+  .cat-rail { display: none; }
 
   .cn-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px 4px; }
   .cn-ico { width: 44px; height: 44px; font-size: 20px; }

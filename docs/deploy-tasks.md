@@ -215,6 +215,80 @@ git 用「写临时文件 + rename 覆盖」更新文件，inode 变了，容器
 `SMS_ECHO` 在 `NODE_ENV=production` 下默认关闭，避免任何人拿到他人手机号的验证码直接登录。
 演示「短信登录」时临时在 `.env` 加 `SMS_ECHO=1` 重启 app，演示完**必须删掉**。
 
+> 前端（`public/js/views/login.js`）已改为「服务端回传 `devCode` 就显示」，
+> 不再按 `location.hostname` 判断——旧写法在正式域名下永远走 else 分支，等于短信登录不可用。
+> 安全性不变：不开 `SMS_ECHO` 时服务端根本不回传这个字段。
+
+> **公网环境打开 `SMS_ECHO` 必须同时配 `SMS_ECHO_PHONES` 白名单**：
+> 否则任何人都能对任意手机号（包括管理员 `18800000000`）要验证码并拿到明文，
+> 再走短信登录接口直接接管账号——整套鉴权形同虚设。
+> `.env` 写法：`SMS_ECHO=1` + `SMS_ECHO_PHONES=13800138000,13900139000`。
+
+### 2.6 安全自查结论（2026-11-25）
+
+| 项 | 结论 |
+|---|---|
+| SQL 注入 | ✅ 全部参数化；动态部分只有 `?` 占位符、`ORDER BY` 走白名单（`ORDER_BY`）、`IN (?,?,?)` 由 `id` 数组生成 |
+| 越权（IDOR） | ✅ 订单/地址/购物车/退款都按 `req.user.id` 过滤；商家接口用 `req.merchant.id`；后台 `router.use(requireAdmin)` |
+| XSS | ✅ 用户可控文本（评价、店铺名、昵称）渲染前都过 `esc()` |
+| 令牌伪造 | ✅ HMAC-SHA256 + `timingSafeEqual`；封禁状态每次请求校验；生产环境漏配 `MALL_SECRET` 时**拒绝启动** |
+| 上传 | ✅ MIME 白名单 + 文件头魔数 + 体积上限 + 服务端生成文件名；读取侧有路径穿越校验 |
+| 二维码 | ✅ ticket 为 `randomBytes(24)`（192 位），120 秒过期、一次性消费 |
+| 调试接口 | ✅ 服务端无 `/_debug` 之类入口（只在本地 mock 中存在） |
+| **验证码回传** | ⚠️ **唯一的高危项**，见下 |
+
+**高危项：`SMS_ECHO=1` + 无白名单 = 任意账号接管。**
+`POST /api/auth/sms-code` 会返回明文验证码，`POST /api/auth/login-sms` 可用它登录任意手机号。
+已修复：新增 `SMS_ECHO_PHONES` 白名单，只有名单内号码回传（`server/lib/verify-code.js` 的
+`echoAllowed()`），其余号码照常走"验证码已发送"。
+
+**中低危 / 已知取舍（暂不处理）**
+
+- 令牌存 `localStorage`、有效期 7 天、无吊销机制：XSS 一旦成功即可长期冒用。生产应改 httpOnly Cookie + 刷新令牌。
+- 二维码地址由请求 `Host` 推导（`originOf()`），伪造 Host 可让二维码指向别的域名。需要攻击者先能控制 Host 头，属低危。
+- 限流按 IP 计数，同一出口 IP 的用户会互相影响（NAT 环境）；反向也会被大流量稀释。
+- 演示账号 `jiayu/123456`、`18800000000/admin888` 是弱口令且写在种子数据里，正式对外前必须删除或改密。
+
+### 2.7 验证码投递改走邮件（替代短信）
+
+国内短信通道需要企业实名 + 签名 + 模板报备，个人申请不到，所以验证码改成**邮件投递**：
+`server/lib/mailer.js` 是一个零依赖的最小 SMTP 客户端（EHLO → STARTTLS → AUTH LOGIN → MAIL FROM → RCPT TO → DATA），
+调用点在 `server/lib/verify-code.js` 的 `deliver()`，业务层（限额、校验、过期）完全没动。
+
+不配置时行为和原来一致：只把验证码打进 `docker logs`。
+
+**配置（两台 `.env` 都要）**，以 QQ 邮箱为例：
+
+```bash
+SMTP_HOST=smtp.qq.com
+SMTP_PORT=465
+SMTP_SECURE=1
+SMTP_USER=12345678@qq.com
+SMTP_PASS=xxxxxxxxxxxxxxxx      # QQ 邮箱的"授权码"，不是登录密码
+SMTP_FROM=12345678@qq.com
+SMS_MAIL_TO=12345678@qq.com     # 收件人，可逗号分隔多个
+```
+
+| 邮箱 | SMTP_HOST | 端口 | 密码用 |
+|---|---|---|---|
+| QQ | `smtp.qq.com` | 465 | 设置→账户→开启 SMTP 后得到的**授权码** |
+| 163 | `smtp.163.com` | 465 | 同上，授权码 |
+| 企业微信/腾讯企业邮 | `smtp.exmail.qq.com` | 465 | 邮箱密码或客户端专用密码 |
+| Gmail | `smtp.gmail.com` | 465 | 应用专用密码（需开两步验证） |
+
+**验证方式**：登录页点「获取验证码」→ 看 `docker logs jiayu-app-1 | grep sms`：
+
+- `[sms] 邮件已发送 → xxx@qq.com`：投递成功，去邮箱收
+- `[sms] 邮件发送失败（...）`：会同时打印失败原因，本次降级为写日志
+
+**已知边界**
+
+- 多收件人是**同一封信**群发（收件人互相可见），演示场景够用；正式产品应一人一封。
+- 邮件里带手机号后四位，方便一个邮箱区分多个演示账号。
+- 邮件通道和 `SMS_ECHO` 是两条独立路径：前者真发信，后者把码显示在页面上。
+  **有了邮件就不需要再开 `SMS_ECHO`**。
+- 邮件没有「送达回执」：SMTP 250 只代表对方服务器收下了，进不进收件箱无法保证（垃圾箱先看一眼）。
+
 ---
 
 ## 3. 进行中
