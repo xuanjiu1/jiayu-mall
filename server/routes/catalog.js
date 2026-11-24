@@ -22,8 +22,8 @@ router.get('/home', wrap(async (req, res) => {
     })));
 
     const [seckillRows, recommend, fresh] = await Promise.all([
-      repo.seckillProducts(ex, 4),
-      repo.topSalesProducts(ex, 12),
+      repo.seckillProducts(ex, 5),
+      repo.topSalesProducts(ex, 20),   // 20 = 5 列 ×4 排 / 2 列 ×10 排，两种网格都能整除
       repo.newestProducts(ex, 8)
     ]);
 

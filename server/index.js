@@ -18,6 +18,10 @@ app.set('trust proxy', 1);
 // 评价带图上传：图片以 data URL 放在 JSON 里，需要更大的体积上限。
 // 只对这条路径放宽，其他接口仍是 128kb —— 别为了一个功能把整个攻击面放大。
 app.use('/api/reviews', express.json({ limit: '6mb' }));
+// 店铺图标同样是 data URL，前端压到 400×400 后约 60~120KB，留 2mb 余量
+app.use('/api/merchant/logo', express.json({ limit: '2mb' }));
+// 买家头像：同样是 data URL，压到 240×240 后一般 20~60KB，2mb 足够
+app.use('/api/auth/avatar', express.json({ limit: '2mb' }));
 app.use(express.json({ limit: '128kb' }));
 
 /* 基础安全响应头 */
@@ -61,6 +65,7 @@ app.get('/img/ph.svg', (req, res) => {
 
 /* ---------------------------------- 路由 ---------------------------------- */
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/qr', require('./routes/qr'));          // 扫码登录
 app.use('/api/cart', require('./routes/cart'));
 app.use('/api/addresses', require('./routes/addresses'));
 app.use('/api/orders', require('./routes/orders'));

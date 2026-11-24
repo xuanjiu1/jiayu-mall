@@ -175,6 +175,295 @@ async function touchProductIndex(ex, id) {
   return ex.prepare('SELECT id FROM products WHERE id=?').get(Number(id));
 }
 
+
+/* --------------------------- 批量操作与库存 --------------------------- */
+
+/**
+ * 批量更新本店商品。
+ *
+ * 只允许改「状态」和「价格」两个字段，每个分支都是白名单 SQL，
+ * 不接受前端拼字段名。WHERE 里永远带 merchant_id ——
+ * 前端传进来的 ids 可能混入别家商品，靠这一条保证改不到别人的数据。
+ *
+ * @returns {number} 实际影响行数
+ */
+async function batchUpdateProducts(ex, merchantId, ids, action, value) {
+  const list = (Array.isArray(ids) ? ids : [])
+    .map(Number)
+    .filter(n => Number.isInteger(n) && n > 0)
+    .slice(0, 200);
+  if (!list.length) return 0;
+
+  const marks = list.map(() => '?').join(',');
+  const scope = [Number(merchantId), ...list];
+
+  if (action === 'on' || action === 'off') {
+    const info = await ex.prepare(`UPDATE products SET status=? WHERE merchant_id=? AND id IN (${marks})`)
+      .run(action === 'on' ? 1 : 0, ...scope);
+    return Number(info.changes);
+  }
+
+  if (action === 'price') {
+    const price = Math.round(Number(value) * 100) / 100;
+    if (!(price > 0) || price > 999999) return 0;
+    const info = await ex.prepare(`UPDATE products SET price=? WHERE merchant_id=? AND id IN (${marks})`)
+      .run(price, ...scope);
+    return Number(info.changes);
+  }
+
+  return 0;
+}
+
+/**
+ * 库存列表按状态筛选。
+ * 低库存判定与看板一致（<=10），保证两个页面看到的数字对得上。
+ */
+async function stockRows(ex, merchantId, { filter = 'all', limit = 100 } = {}) {
+  const where = ['p.merchant_id=?'];
+  const args = [Number(merchantId)];
+
+  if (filter === 'low') where.push('p.stock > 0 AND p.stock <= 10');
+  else if (filter === 'out') where.push('p.stock = 0');
+  else if (filter === 'healthy') where.push('p.stock > 10');
+
+  return ex.prepare(`
+    SELECT p.id,p.title,p.stock,p.sales,p.status,p.emoji,p.images,p.price,p.hue
+    FROM products p
+    WHERE ${where.join(' AND ')}
+    ORDER BY p.stock ASC, p.id DESC
+    LIMIT ?`).all(...args, Math.min(500, Math.max(1, Number(limit) || 100)));
+}
+
+/** 库存概览：总数 / 缺货 / 低库存，一次查完 */
+async function stockSummary(ex, merchantId) {
+  const row = await ex.prepare(`
+    SELECT COUNT(*) total,
+           SUM(CASE WHEN stock=0 THEN 1 ELSE 0 END) out_qty,
+           SUM(CASE WHEN stock>0 AND stock<=10 THEN 1 ELSE 0 END) low_qty,
+           COALESCE(SUM(stock),0) stock_total
+    FROM products WHERE merchant_id=?`).get(Number(merchantId));
+  return {
+    total: Number(row.total || 0),
+    out: Number(row.out_qty || 0),
+    low: Number(row.low_qty || 0),
+    stockTotal: Number(row.stock_total || 0)
+  };
+}
+
+/** 写一条库存流水（由调用方放进事务里） */
+async function logStock(ex, { productId, merchantId, before, change, after, reason, operator }) {
+  await ex.prepare(`
+    INSERT INTO stock_logs (product_id,merchant_id,before_qty,change_qty,after_qty,reason,operator,created_at)
+    VALUES (?,?,?,?,?,?,?,?)`).run(
+    Number(productId), Number(merchantId), Number(before), Number(change), Number(after),
+    reason || '手动调整', operator || '商家', new Date().toISOString()
+  );
+}
+
+/** 最近库存变动，按时间倒序 */
+async function listStockLogs(ex, merchantId, limit = 20) {
+  return ex.prepare(`
+    SELECT l.id,l.product_id,l.before_qty,l.change_qty,l.after_qty,l.reason,l.operator,l.created_at,
+           p.title
+    FROM stock_logs l LEFT JOIN products p ON p.id=l.product_id
+    WHERE l.merchant_id=?
+    ORDER BY l.id DESC LIMIT ?`).all(Number(merchantId), Math.min(100, Math.max(1, Number(limit) || 20)));
+}
+
+
+/* ------------------------- 经营分析（A1） ------------------------- */
+
+/** 按天聚合：成交额、订单数、退款额 */
+async function analyticsDaily(ex, merchantId, fromISO) {
+  return ex.prepare(`
+    SELECT LEFT(o.created_at,10) d,
+           COALESCE(SUM(CASE WHEN o.status IN ('paid','shipped','done') THEN oi.price*oi.qty ELSE 0 END),0) amount,
+           COUNT(DISTINCT CASE WHEN o.status IN ('paid','shipped','done') THEN o.id END) orders,
+           COALESCE(SUM(CASE WHEN o.status='refunded' THEN oi.price*oi.qty ELSE 0 END),0) refund
+    FROM order_items oi JOIN orders o ON o.id=oi.order_id
+    WHERE oi.merchant_id=? AND o.created_at>=?
+    GROUP BY LEFT(o.created_at,10)
+    ORDER BY d`).all(Number(merchantId), fromISO);
+}
+
+/** 区间汇总：用于算环比 */
+async function analyticsTotals(ex, merchantId, fromISO, toISO) {
+  const row = await ex.prepare(`
+    SELECT COALESCE(SUM(CASE WHEN o.status IN ('paid','shipped','done') THEN oi.price*oi.qty ELSE 0 END),0) amount,
+           COUNT(DISTINCT CASE WHEN o.status IN ('paid','shipped','done') THEN o.id END) orders,
+           COALESCE(SUM(CASE WHEN o.status='refunded' THEN oi.price*oi.qty ELSE 0 END),0) refund,
+           COUNT(DISTINCT CASE WHEN o.status='refunded' THEN o.id END) refund_orders
+    FROM order_items oi JOIN orders o ON o.id=oi.order_id
+    WHERE oi.merchant_id=? AND o.created_at>=? AND o.created_at<?`).get(Number(merchantId), fromISO, toISO);
+  return {
+    amount: Number(row.amount || 0),
+    orders: Number(row.orders || 0),
+    refund: Number(row.refund || 0),
+    refundOrders: Number(row.refund_orders || 0)
+  };
+}
+
+/** 区间热销 Top N（按成交额） */
+async function analyticsTopProducts(ex, merchantId, fromISO, limit = 10) {
+  return ex.prepare(`
+    SELECT oi.product_id id, MAX(oi.title) title, MAX(oi.image) image,
+           SUM(oi.qty) qty, SUM(oi.price*oi.qty) amount
+    FROM order_items oi JOIN orders o ON o.id=oi.order_id
+    WHERE oi.merchant_id=? AND o.created_at>=? AND o.status IN ('paid','shipped','done')
+    GROUP BY oi.product_id
+    ORDER BY amount DESC LIMIT ?`).all(Number(merchantId), fromISO, Math.min(50, Number(limit) || 10));
+}
+
+/* ------------------------- 运费模板（A4） ------------------------- */
+
+async function listFreight(ex, merchantId) {
+  return ex.prepare(`
+    SELECT * FROM freight_templates WHERE merchant_id=? ORDER BY is_default DESC, id ASC`)
+    .all(Number(merchantId));
+}
+
+async function findFreight(ex, id, merchantId) {
+  return ex.prepare('SELECT * FROM freight_templates WHERE id=? AND merchant_id=?')
+    .get(Number(id), Number(merchantId));
+}
+
+async function defaultFreightOf(ex, merchantId) {
+  return ex.prepare(`
+    SELECT * FROM freight_templates WHERE merchant_id=?
+    ORDER BY is_default DESC, id ASC LIMIT 1`).get(Number(merchantId));
+}
+
+async function insertFreight(ex, merchantId, t) {
+  const info = await ex.prepare(`
+    INSERT INTO freight_templates (merchant_id,name,base_fee,extra_fee,free_over,regions,is_default,created_at)
+    VALUES (?,?,?,?,?,?,?,?)`).run(
+    Number(merchantId), t.name, t.baseFee, t.extraFee,
+    t.freeOver == null ? null : t.freeOver, t.regions || null,
+    t.isDefault ? 1 : 0, new Date().toISOString()
+  );
+  return Number(info.lastInsertRowid);
+}
+
+async function updateFreight(ex, id, merchantId, t) {
+  const info = await ex.prepare(`
+    UPDATE freight_templates SET
+      name=COALESCE(?,name), base_fee=COALESCE(?,base_fee), extra_fee=COALESCE(?,extra_fee),
+      free_over=?, regions=?, is_default=COALESCE(?,is_default)
+    WHERE id=? AND merchant_id=?`).run(
+    t.name || null, t.baseFee == null ? null : t.baseFee, t.extraFee == null ? null : t.extraFee,
+    t.freeOver === undefined ? null : t.freeOver, t.regions === undefined ? null : t.regions,
+    t.isDefault == null ? null : (t.isDefault ? 1 : 0),
+    Number(id), Number(merchantId)
+  );
+  return Number(info.changes);
+}
+
+async function deleteFreight(ex, id, merchantId) {
+  const info = await ex.prepare('DELETE FROM freight_templates WHERE id=? AND merchant_id=?')
+    .run(Number(id), Number(merchantId));
+  return Number(info.changes);
+}
+
+/** 默认模板全局唯一：设新的之前先把旧的清掉 */
+async function clearDefaultFreight(ex, merchantId) {
+  await ex.prepare('UPDATE freight_templates SET is_default=0 WHERE merchant_id=?').run(Number(merchantId));
+}
+
+/* ------------------------- 评价管理（A5） ------------------------- */
+
+async function listReviews(ex, merchantId, { filter = 'all', limit = 10, offset = 0 } = {}) {
+  const where = ['p.merchant_id=?'];
+  const args = [Number(merchantId)];
+
+  if (filter === 'unreplied') where.push('r.merchant_reply IS NULL');
+  else if (filter === 'replied') where.push('r.merchant_reply IS NOT NULL');
+  else if (filter === 'bad') where.push('r.rating <= 3');
+
+  const cond = where.join(' AND ');
+  const totalRow = await ex.prepare(
+    `SELECT COUNT(*) c FROM reviews r JOIN products p ON p.id=r.product_id WHERE ${cond}`
+  ).get(...args);
+
+  const rows = await ex.prepare(`
+    SELECT r.*, p.title product_title, p.emoji, p.images product_images
+    FROM reviews r JOIN products p ON p.id=r.product_id
+    WHERE ${cond}
+    ORDER BY r.id DESC LIMIT ? OFFSET ?`).all(...args, Number(limit), Number(offset));
+
+  return { total: Number(totalRow.c || 0), list: rows };
+}
+
+async function reviewCounts(ex, merchantId) {
+  const row = await ex.prepare(`
+    SELECT COUNT(*) all_qty,
+           SUM(CASE WHEN r.merchant_reply IS NULL THEN 1 ELSE 0 END) unreplied,
+           SUM(CASE WHEN r.rating <= 3 THEN 1 ELSE 0 END) bad,
+           AVG(r.rating) avg_rating
+    FROM reviews r JOIN products p ON p.id=r.product_id
+    WHERE p.merchant_id=?`).get(Number(merchantId));
+  return {
+    all: Number(row.all_qty || 0),
+    unreplied: Number(row.unreplied || 0),
+    bad: Number(row.bad || 0),
+    avgRating: Number(row.avg_rating || 0)
+  };
+}
+
+async function findReviewOfMerchant(ex, id, merchantId) {
+  return ex.prepare(`
+    SELECT r.* FROM reviews r JOIN products p ON p.id=r.product_id
+    WHERE r.id=? AND p.merchant_id=?`).get(Number(id), Number(merchantId));
+}
+
+async function replyReview(ex, id, reply) {
+  const info = await ex.prepare('UPDATE reviews SET merchant_reply=?, replied_at=? WHERE id=?')
+    .run(String(reply), new Date().toISOString(), Number(id));
+  return Number(info.changes);
+}
+
+/* ------------------------- 结算账单（A8） ------------------------- */
+
+/** 按月聚合：成交、退款、佣金、应结 */
+async function settlementRows(ex, merchantId) {
+  const rows = await ex.prepare(`
+    SELECT LEFT(o.created_at,7) period,
+           COALESCE(SUM(CASE WHEN o.status IN ('paid','shipped','done') THEN oi.price*oi.qty ELSE 0 END),0) gross,
+           COALESCE(SUM(CASE WHEN o.status='refunded' THEN oi.price*oi.qty ELSE 0 END),0) refund,
+           COUNT(DISTINCT CASE WHEN o.status IN ('paid','shipped','done') THEN o.id END) orders
+    FROM order_items oi JOIN orders o ON o.id=oi.order_id
+    WHERE oi.merchant_id=?
+    GROUP BY LEFT(o.created_at,7)
+    ORDER BY period DESC
+    LIMIT 24`).all(Number(merchantId));
+
+  const marks = await ex.prepare('SELECT * FROM settlements WHERE merchant_id=?').all(Number(merchantId));
+  const markOf = new Map(marks.map(m => [m.period, m]));
+
+  return rows.map(r => {
+    const m = markOf.get(r.period);
+    return {
+      period: r.period,
+      gross: Number(r.gross),
+      refund: Number(r.refund),
+      commission: 0,
+      net: Number(r.gross) - Number(r.refund),
+      orders: Number(r.orders),
+      status: m ? m.status : 'pending',
+      settledAt: m ? m.settled_at : null
+    };
+  });
+}
+
+async function settlementsByPeriod(ex, merchantId, period) {
+  return ex.prepare(`
+    SELECT o.order_no, o.status, o.created_at, o.pay_amount, o.refunded_amount,
+           SUM(oi.qty) qty, SUM(oi.price*oi.qty) my_amount
+    FROM order_items oi JOIN orders o ON o.id=oi.order_id
+    WHERE oi.merchant_id=? AND LEFT(o.created_at,7)=?
+    GROUP BY o.id
+    ORDER BY o.id DESC LIMIT 200`).all(Number(merchantId), String(period));
+}
+
 /* -------------------------------- 订单 -------------------------------- */
 
 /**
@@ -371,8 +660,13 @@ module.exports = {
   findById, findByUserId, insert, updateProfile, setStatus,
   listAll, countAll, countByStatus,
   listProducts, countProducts, findProduct, insertProduct, updateProduct, updateProductStock,
+  batchUpdateProducts, stockRows, stockSummary, logStock, listStockLogs,
   lowStock, touchProductIndex,
   listOrders, countOrders, findOrder, orderItems,
   listRefunds, countRefunds, findRefund, refundOwnership,
-  stats, salesTrend
+  stats, salesTrend,
+  analyticsDaily, analyticsTotals, analyticsTopProducts,
+  listFreight, findFreight, defaultFreightOf, insertFreight, updateFreight, deleteFreight, clearDefaultFreight,
+  listReviews, reviewCounts, findReviewOfMerchant, replyReview,
+  settlementRows, settlementsByPeriod
 };

@@ -19,8 +19,11 @@ const TABLES = [
     phone VARCHAR(20) NOT NULL,
     password VARCHAR(128) NOT NULL,
     nickname VARCHAR(64) NOT NULL,
-    avatar VARCHAR(16) DEFAULT NULL,
+    /* 内置 emoji（🙂🐱…）或上传后的头像路径（/uploads/avatars/user-xxx.jpg），故留 255 */
+    avatar VARCHAR(255) DEFAULT NULL,
     role VARCHAR(16) NOT NULL DEFAULT 'consumer',
+    /* active / banned：平台端封禁后无法登录，已登录的 token 也会被拒 */
+    status VARCHAR(16) NOT NULL DEFAULT 'active',
     created_at VARCHAR(32) NOT NULL,
     UNIQUE KEY uk_users_phone (phone)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
@@ -30,7 +33,8 @@ const TABLES = [
     user_id INT NOT NULL,
     name VARCHAR(64) NOT NULL,
     intro VARCHAR(255) DEFAULT NULL,
-    logo VARCHAR(16) DEFAULT NULL,
+    /* 存 emoji（1~4 字符）或上传后的图片路径（/uploads/shops/xxx.jpg），故留 255 */
+    logo VARCHAR(255) DEFAULT NULL,
     contact VARCHAR(64) DEFAULT NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'pending',
     reject_reason VARCHAR(255) DEFAULT NULL,
@@ -180,10 +184,56 @@ const TABLES = [
     content VARCHAR(1000) NOT NULL,
     spec VARCHAR(255) DEFAULT NULL,
     images TEXT,                       -- 买家晒图（JSON 数组），空数组/空值表示纯文字评价
+    merchant_reply VARCHAR(500) DEFAULT NULL,   -- 商家的公开回复
+    replied_at VARCHAR(32) DEFAULT NULL,
     created_at VARCHAR(32) NOT NULL,
     KEY idx_reviews_product (product_id),
     -- 每单每商品只能评价一次（order_id 为 NULL 的历史数据不受约束）
     UNIQUE KEY uk_reviews_once (order_id, product_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
+  `CREATE TABLE IF NOT EXISTS freight_templates (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    merchant_id INT NOT NULL,
+    name VARCHAR(32) NOT NULL,
+    base_fee DECIMAL(10,2) NOT NULL DEFAULT 0,     -- 首件/首重费用
+    extra_fee DECIMAL(10,2) NOT NULL DEFAULT 0,    -- 续件/续重费用
+    free_over DECIMAL(10,2) DEFAULT NULL,          -- 满多少免运费，NULL 表示不免
+    regions VARCHAR(255) DEFAULT NULL,             -- 适用地区，逗号分隔；NULL/空表示全国
+    is_default TINYINT NOT NULL DEFAULT 0,
+    created_at VARCHAR(32) NOT NULL,
+    KEY idx_freight_merchant (merchant_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
+  `CREATE TABLE IF NOT EXISTS settlements (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    merchant_id INT NOT NULL,
+    period VARCHAR(7) NOT NULL,                    -- 2026-11
+    gross DECIMAL(10,2) NOT NULL DEFAULT 0,        -- 成交额
+    refund DECIMAL(10,2) NOT NULL DEFAULT 0,       -- 退款
+    commission DECIMAL(10,2) NOT NULL DEFAULT 0,   -- 平台佣金
+    net DECIMAL(10,2) NOT NULL DEFAULT 0,          -- 应结
+    status VARCHAR(16) NOT NULL DEFAULT 'pending', -- pending / settled / paid
+    settled_at VARCHAR(32) DEFAULT NULL,
+    created_at VARCHAR(32) NOT NULL,
+    UNIQUE KEY uk_settlement_period (merchant_id, period)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
+  `CREATE TABLE IF NOT EXISTS audit_logs (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    actor_id INT DEFAULT NULL,
+    actor_name VARCHAR(64) DEFAULT NULL,
+    actor_role VARCHAR(16) DEFAULT NULL,
+    action VARCHAR(32) NOT NULL,                   -- product.price / order.ship / user.ban
+    action_text VARCHAR(64) DEFAULT NULL,
+    target_type VARCHAR(24) DEFAULT NULL,
+    target_id INT DEFAULT NULL,
+    detail VARCHAR(500) DEFAULT NULL,
+    ip VARCHAR(64) DEFAULT NULL,
+    created_at VARCHAR(32) NOT NULL,
+    KEY idx_audit_created (created_at),
+    KEY idx_audit_actor (actor_id),
+    KEY idx_audit_action (action)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 
   `CREATE TABLE IF NOT EXISTS search_terms (
@@ -233,6 +283,20 @@ const TABLES = [
     qty INT NOT NULL,
     amount DECIMAL(10,2) NOT NULL,
     KEY idx_refund_items_refund (refund_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
+  `CREATE TABLE IF NOT EXISTS stock_logs (
+    id INT PRIMARY KEY AUTO_INCREMENT,
+    product_id INT NOT NULL,
+    merchant_id INT DEFAULT NULL,
+    before_qty INT NOT NULL,
+    change_qty INT NOT NULL,
+    after_qty INT NOT NULL,
+    reason VARCHAR(64) DEFAULT NULL,
+    operator VARCHAR(32) DEFAULT NULL,
+    created_at VARCHAR(32) NOT NULL,
+    KEY idx_stock_logs_product (product_id),
+    KEY idx_stock_logs_merchant (merchant_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 
   `CREATE TABLE IF NOT EXISTS coupons (

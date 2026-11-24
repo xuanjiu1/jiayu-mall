@@ -7,7 +7,7 @@ async function findByPhone(ex, phone) {
 }
 
 async function findById(ex, id) {
-  return ex.prepare('SELECT id,phone,nickname,avatar,role,created_at FROM users WHERE id=?').get(Number(id));
+  return ex.prepare("SELECT id,phone,nickname,avatar,role,COALESCE(status,'active') status,created_at FROM users WHERE id=?").get(Number(id));
 }
 
 async function existsPhone(ex, phone) {

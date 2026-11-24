@@ -17,6 +17,8 @@ const repoOrder = require('../repo/order');
 const repoCoupon = require('../repo/coupon');
 const repoMerchant = require('../repo/merchant');
 const { STATUS_TEXT: MERCHANT_STATUS_TEXT } = require('../lib/merchant');
+const { hashPassword } = require('../lib/password');
+const { audit } = require('../lib/audit');
 
 const router = express.Router();
 router.use(requireAdmin);
@@ -120,6 +122,7 @@ router.post('/merchants/:id/review', wrap(async (req, res) => {
 
   if (action === 'approve') {
     await repoMerchant.setStatus(ex, id, 'active', { reviewedAt: now, reason: null });
+    await audit(req, { action: 'merchant.approve', targetType: 'merchant', targetId: id, detail: `审核通过「${m.name}」` });
     return ok(res, { status: 'active', statusText: MERCHANT_STATUS_TEXT.active }, '已通过审核');
   }
 
@@ -127,6 +130,7 @@ router.post('/merchants/:id/review', wrap(async (req, res) => {
     const reason = cut(req.body?.reason, 120);
     if (!reason) return bad(res, '请填写驳回原因');
     await repoMerchant.setStatus(ex, id, 'rejected', { reviewedAt: now, reason });
+    await audit(req, { action: 'merchant.reject', targetType: 'merchant', targetId: id, detail: `驳回「${m.name}」：${reason}` });
     return ok(res, { status: 'rejected', statusText: MERCHANT_STATUS_TEXT.rejected }, '已驳回');
   }
 
@@ -141,6 +145,7 @@ router.post('/merchants/:id/suspend', wrap(async (req, res) => {
   if (m.status !== 'active') return bad(res, '只有正常营业的店铺可以停用');
 
   await repoMerchant.setStatus(ex, id, 'suspended');
+  await audit(req, { action: 'merchant.suspend', targetType: 'merchant', targetId: id, detail: `停用「${m.name}」` });
   ok(res, { status: 'suspended', statusText: MERCHANT_STATUS_TEXT.suspended }, '店铺已停用');
 }));
 
@@ -151,6 +156,7 @@ router.post('/merchants/:id/resume', wrap(async (req, res) => {
   if (m.status !== 'suspended') return bad(res, '只有被停用的店铺可以恢复');
 
   await repoMerchant.setStatus(ex, id, 'active');
+  await audit(req, { action: 'merchant.resume', targetType: 'merchant', targetId: id, detail: `恢复「${m.name}」营业` });
   ok(res, { status: 'active', statusText: MERCHANT_STATUS_TEXT.active }, '店铺已恢复营业');
 }));
 
@@ -210,6 +216,19 @@ router.patch('/products/:id', wrap(async (req, res) => {
 
   await refreshProduct(id);    // 商品信息变化后重建该商品搜索索引
   await invalidate('home');
+
+  /* 改价是最容易出事儿的操作，必须留痕：记下从多少改到多少 */
+  const changes = [];
+  if (Number(row.price) !== round(price)) changes.push(`价格 ¥${round(row.price)} → ¥${round(price)}`);
+  if (Number(row.status) !== status) changes.push(status === 1 ? '上架' : '下架');
+  if (changes.length) {
+    await audit(req, {
+      action: Number(row.price) !== round(price) ? 'product.price' : 'product.status',
+      targetType: 'product', targetId: id,
+      detail: `商品「${row.title}」${changes.join('，')}`
+    });
+  }
+
   const fresh = await repoProduct.findById(ex, id);
   ok(res, { id, price: round(price), status, stock: fresh.stock }, '商品已更新');
 }));
@@ -263,6 +282,10 @@ router.post('/orders/:id/ship', wrap(async (req, res) => {
   if (o.status !== 'paid') return bad(res, `当前状态（${STATUS_TEXT[o.status] || o.status}）无法发货`);
 
   const data = await createShipment(o, req.body?.carrier);
+  await audit(req, {
+    action: 'order.ship', targetType: 'order', targetId: o.id,
+    detail: `订单 ${o.order_no} 发货：${data.carrier} ${data.trackingNo}`
+  });
   ok(res, { status: 'shipped', statusText: '待收货', ...data }, `已发货（${data.carrier} ${data.trackingNo}）`);
 }));
 
@@ -303,12 +326,225 @@ router.get('/refunds', wrap(async (req, res) => {
 
 router.post('/refunds/:id/approve', wrap(async (req, res) => {
   const data = await approve(Number(req.params.id), req.body?.remark);
+  await audit(req, {
+    action: 'refund.approve', targetType: 'refund', targetId: Number(req.params.id),
+    detail: `同意退款 ¥${data.amount}${req.body?.remark ? `：${req.body.remark}` : ''}`
+  });
   ok(res, data, `已同意退款，金额 ¥${data.amount}`);
 }));
 
 router.post('/refunds/:id/reject', wrap(async (req, res) => {
   const data = await close(Number(req.params.id), 'rejected', req.body?.remark || '不符合退款条件');
+  await audit(req, {
+    action: 'refund.reject', targetType: 'refund', targetId: Number(req.params.id),
+    detail: `拒绝退款：${req.body?.remark || '不符合退款条件'}`
+  });
   ok(res, data, '已拒绝该售后申请');
+}));
+
+
+
+/* -------------------------------- 数据报表（B4） -------------------------------- */
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+router.get('/reports', wrap(async (req, res) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const to = DATE_RE.test(String(req.query.to || '')) ? String(req.query.to) : today;
+  const fromDefault = new Date(new Date(to + 'T00:00:00Z').getTime() - 29 * 864e5).toISOString().slice(0, 10);
+  const from = DATE_RE.test(String(req.query.from || '')) ? String(req.query.from) : fromDefault;
+
+  if (from > to) return bad(res, '开始日期不能晚于结束日期');
+  const spanDays = Math.round((new Date(to + 'T00:00:00Z') - new Date(from + 'T00:00:00Z')) / 864e5) + 1;
+  if (spanDays > 366) return bad(res, '单次最多查询 366 天');
+
+  const fromISO = from + 'T00:00:00.000Z';
+  const toISO = new Date(new Date(to + 'T00:00:00Z').getTime() + 864e5).toISOString();
+
+  const [daily, categories, merchants, ratios] = await Promise.all([
+    repo.reportDaily(ex, fromISO, toISO),
+    repo.reportCategories(ex, fromISO, toISO),
+    repo.reportMerchants(ex, fromISO, toISO, 10),
+    repo.reportRatios(ex, fromISO, toISO)
+  ]);
+
+  /* 补齐没有成交的日期，趋势图才不会断 */
+  const byDate = new Map(daily.map(r => [r.d, r]));
+  const trend = [];
+  for (let i = 0; i < spanDays; i++) {
+    const d = new Date(new Date(from + 'T00:00:00Z').getTime() + i * 864e5).toISOString().slice(0, 10);
+    const r = byDate.get(d);
+    trend.push({
+      date: d,
+      amount: round(r?.amount || 0),
+      orders: Number(r?.orders || 0),
+      refund: round(r?.refund || 0)
+    });
+  }
+
+  const totalCat = categories.reduce((n, c) => n + Number(c.amount || 0), 0) || 1;
+
+  ok(res, {
+    range: { from, to, days: spanDays },
+    summary: {
+      gmv: round(ratios.gmv),
+      orders: ratios.orders,
+      paidOrders: ratios.paidOrders,
+      refundOrders: ratios.refundOrders,
+      refundRate: ratios.refundRate,
+      aov: ratios.paidOrders ? round(ratios.gmv / ratios.paidOrders) : 0
+    },
+    trend,
+    categories: categories.map(c => ({
+      name: c.name || '未分类',
+      amount: round(c.amount || 0),
+      qty: Number(c.qty || 0),
+      share: Math.round(Number(c.amount || 0) / totalCat * 1000) / 10
+    })),
+    merchants: merchants.map(m => ({
+      id: m.id,
+      name: m.name,
+      logo: m.logo || '🏪',
+      amount: round(m.amount || 0),
+      orders: Number(m.orders || 0)
+    }))
+  });
+}));
+
+/* -------------------------------- 审计日志（B7） -------------------------------- */
+
+router.get('/audit', wrap(async (req, res) => {
+  const { action = 'all', q = '', page = 1, size = 20 } = req.query;
+  const p = Math.max(1, Number(page) || 1);
+  const sz = Math.min(100, Math.max(1, Number(size) || 20));
+  const keyword = q ? cut(q, 30) : '';
+
+  const [{ total, list }, actions] = await Promise.all([
+    repo.listAudit(ex, { action: String(action), keyword, limit: sz, offset: (p - 1) * sz }),
+    repo.auditActions(ex)
+  ]);
+
+  /* 按前缀分组，前端 tab 上显示「商品 12 / 订单 8」这种 */
+  const groups = {};
+  for (const a of actions) {
+    const g = String(a.action).split('.')[0];
+    groups[g] = (groups[g] || 0) + Number(a.c);
+  }
+
+  ok(res, {
+    total,
+    page: p,
+    pages: Math.max(1, Math.ceil(total / sz)),
+    groups,
+    actions: actions.map(a => ({ action: a.action, text: a.action_text, count: Number(a.c) })),
+    list: list.map(a => ({
+      id: a.id,
+      actorName: a.actor_name || '系统',
+      actorRole: a.actor_role || '',
+      action: a.action,
+      actionText: a.action_text || a.action,
+      targetType: a.target_type || '',
+      targetId: a.target_id,
+      detail: a.detail || '',
+      ip: a.ip || '',
+      createdAt: a.created_at
+    }))
+  });
+}));
+
+/* -------------------------------- 用户管理 -------------------------------- */
+
+const USER_ROLE_TEXT = { consumer: '买家', merchant: '商家', admin: '管理员' };
+
+/**
+ * 用户列表。
+ * 手机号在列表里脱敏（中间四位打码）—— 列表页是最容易被截图的地方，
+ * 不该把完整手机号摊在屏幕上。
+ */
+router.get('/users', wrap(async (req, res) => {
+  const { role = 'all', status = 'all', q = '', page = 1, size = 10 } = req.query;
+  const p = Math.max(1, Number(page) || 1);
+  const s = Math.min(50, Math.max(1, Number(size) || 10));
+  const keyword = q ? cut(q, 30) : '';
+
+  const [{ total, list }, counts] = await Promise.all([
+    repo.listUsers(ex, {
+      role: ['consumer', 'merchant', 'admin'].includes(role) ? role : 'all',
+      status: ['active', 'banned'].includes(status) ? status : 'all',
+      keyword, limit: s, offset: (p - 1) * s
+    }),
+    repo.userCounts(ex)
+  ]);
+
+  ok(res, {
+    list: list.map(u => ({
+      id: u.id,
+      phone: String(u.phone || '').replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2'),
+      nickname: u.nickname || '',
+      avatar: u.avatar || '',
+      role: u.role,
+      roleText: USER_ROLE_TEXT[u.role] || u.role,
+      status: u.status,
+      banned: u.status === 'banned',
+      shopName: u.shop_name || '',
+      orderCount: Number(u.order_count || 0),
+      spend: round(u.spend || 0),
+      createdAt: u.created_at
+    })),
+    total,
+    page: p,
+    pages: Math.max(1, Math.ceil(total / s)),
+    counts
+  });
+}));
+
+/** 封禁 / 解封。不允许操作自己，避免把唯一的超管锁在门外 */
+router.post('/users/:id/status', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const status = String(req.body?.status || '');
+  if (!['active', 'banned'].includes(status)) return bad(res, '状态不合法');
+  if (id === Number(req.user.id)) return bad(res, '不能封禁当前登录的账号');
+
+  const user = await repo.findUser(ex, id);
+  if (!user) return bad(res, '用户不存在', 404);
+
+  if (user.role === 'admin' && status === 'banned') {
+    // 最后一个管理员被封，平台就没人能进后台了
+    if (await repo.countActiveAdmins(ex) <= 1) {
+      return bad(res, '这是最后一个可用的管理员账号，不能封禁');
+    }
+  }
+
+  await repo.setUserStatus(ex, id, status);
+  await audit(req, {
+    action: status === 'banned' ? 'user.ban' : 'user.unban',
+    targetType: 'user', targetId: id,
+    detail: `${status === 'banned' ? '封禁' : '解封'}用户「${user.nickname}」(${user.role})`
+  });
+  ok(res, { id, status }, status === 'banned' ? '已封禁，该账号立即无法登录' : '已解封');
+}));
+
+/**
+ * 重置密码。
+ * 生成一次性随机密码回显给运营，由运营转告用户 ——
+ * 不做「重置成 123456」，那等于把弱口令写进流程。
+ */
+router.post('/users/:id/reset-password', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const user = await repo.findUser(ex, id);
+  if (!user) return bad(res, '用户不存在', 404);
+
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  let pwd = '';
+  for (let i = 0; i < 10; i++) pwd += chars[Math.floor(Math.random() * chars.length)];
+
+  await repo.updateUserPassword(ex, id, hashPassword(pwd));
+  // 只记「重置了谁」，密码本身绝不进日志
+  await audit(req, {
+    action: 'user.resetPassword', targetType: 'user', targetId: id,
+    detail: `重置用户「${user.nickname}」的登录密码`
+  });
+  ok(res, { password: pwd }, '密码已重置，请把新密码转告用户');
 }));
 
 /* ------------------------------ 优惠券运营 ------------------------------ */
@@ -348,6 +584,10 @@ router.post('/coupons', wrap(async (req, res) => {
   });
 
   await invalidate('home');
+  await audit(req, {
+    action: 'coupon.create', targetType: 'coupon', targetId: id,
+    detail: `新建优惠券「${title}」 ${type === 'discount' ? `${value * 10}折` : `减 ¥${value}`} 共 ${total} 张`
+  });
   ok(res, couponView(await repoCoupon.findById(ex, id)), '优惠券已创建');
 }));
 
@@ -368,6 +608,12 @@ router.patch('/coupons/:id', wrap(async (req, res) => {
   });
 
   await invalidate('home');
+  if (status !== Number(c.status)) {
+    await audit(req, {
+      action: 'coupon.status', targetType: 'coupon', targetId: c.id,
+      detail: `${status === 1 ? '恢复发放' : '停发'}优惠券「${c.title}」`
+    });
+  }
   ok(res, couponView(await repoCoupon.findById(ex, c.id)), '优惠券已更新');
 }));
 

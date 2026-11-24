@@ -318,8 +318,8 @@ const raw = [
 ];
 
 // 秒杀：挑 4 个商品，价格再降一档
-const seckillIds = [2, 15, 22, 31];
-const seckillDiscount = { 2: 299, 15: 39.9, 22: 199, 31: 99 };
+const seckillIds = [2, 15, 22, 31, 1];
+const seckillDiscount = { 2: 299, 15: 39.9, 22: 199, 31: 99, 1: 2999 };
 
 const products = raw.map((p, i) => {
   const id = i + 1;
@@ -392,5 +392,34 @@ const reviewTemplates = [
 ];
 
 const reviewUsers = ['林***一', 'j***8', '爱***猫', '小***鱼', 'w***n', '大***子', '果***然'];
+
+/*
+ * 频道页需要足够的商品：按类目补一批运营标签。
+ * 只影响筛选结果，不改商品本身的名称、价格、库存。
+ * 没有这一步，「次日达」全站只有 1 个商品，点进去就是空列表。
+ */
+const channelTags = {
+  1: ['次日达', '以旧换新'],
+  3: ['次日达'],
+  4: ['次日达', '冷链配送'],
+  5: ['次日达', '送货安装'],
+  8: ['次日达']
+};
+products.forEach(p => {
+  (channelTags[p.cat] || []).forEach(t => {
+    if (!p.tags.includes(t)) p.tags.push(t);
+  });
+});
+
+/*
+ * 让少数商品处于低库存 / 缺货状态。
+ *
+ * 种子里的库存都是 90~5000，库存中心的「低库存」「缺货」筛选永远为空，
+ * 预警和补货功能等于没法演示。真实的店里也总有几个快卖完的款。
+ */
+const stockOverrides = { 3: 4, 12: 8, 21: 0, 28: 6, 35: 2 };
+products.forEach(p => {
+  if (stockOverrides[p.id] != null) p.stock = stockOverrides[p.id];
+});
 
 module.exports = { categories, products, banners, coupons, reviewTemplates, reviewUsers, shops };

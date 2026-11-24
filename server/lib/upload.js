@@ -22,6 +22,14 @@ const MAX_BYTES = 1.5 * 1024 * 1024;
 const UPLOAD_DIR = path.join(__dirname, '..', '..', 'public', 'uploads', 'reviews');
 const URL_PREFIX = '/uploads/reviews/';
 
+/* 店铺图标单独一个目录，和买家晒图分开，方便备份与清理策略区分 */
+const SHOP_DIR = path.join(__dirname, '..', '..', 'public', 'uploads', 'shops');
+const SHOP_PREFIX = '/uploads/shops/';
+
+/* 买家头像单独一个目录：数量和体积都比晒图小，清理策略也不一样 */
+const AVATAR_DIR = path.join(__dirname, '..', '..', 'public', 'uploads', 'avatars');
+const AVATAR_PREFIX = '/uploads/avatars/';
+
 /** 允许的类型：mime → 扩展名 */
 const ALLOWED = {
   'image/jpeg': 'jpg',
@@ -98,6 +106,39 @@ async function saveReviewImages(list) {
   return { ok: true, urls: written.map(f => URL_PREFIX + path.basename(f)) };
 }
 
+/**
+ * 店铺图标上传：单张，落盘到 /uploads/shops。
+ *
+ * 复用 parseDataUrl 的五道校验（MIME 白名单、解码后大小、文件头魔数），
+ * 只是数量固定 1 张 —— 图标是单图位，多传就是覆盖。
+ * 文件名自己生成，绝不用客户端传来的名字。
+ */
+async function saveShopLogo(dataUrl) {
+  const parsed = parseDataUrl(dataUrl);
+  if (!parsed.ok) return { ok: false, reason: parsed.reason };
+
+  fs.mkdirSync(SHOP_DIR, { recursive: true });
+  const name = `shop-${Date.now().toString(36)}${crypto.randomBytes(6).toString('hex')}.${ALLOWED[parsed.mime]}`;
+  await fs.promises.writeFile(path.join(SHOP_DIR, name), parsed.buf);
+  return { ok: true, url: SHOP_PREFIX + name };
+}
+
+/**
+ * 买家头像上传：单张，落盘到 /uploads/avatars。
+ *
+ * 和店铺图标同一套校验（MIME 白名单 / 解码后大小 / 文件头魔数），
+ * 只是文件名前缀不同，方便日后按目录做清理和 CDN 规则。
+ */
+async function saveUserAvatar(dataUrl) {
+  const parsed = parseDataUrl(dataUrl);
+  if (!parsed.ok) return { ok: false, reason: parsed.reason };
+
+  fs.mkdirSync(AVATAR_DIR, { recursive: true });
+  const name = `user-${Date.now().toString(36)}${crypto.randomBytes(6).toString('hex')}.${ALLOWED[parsed.mime]}`;
+  await fs.promises.writeFile(path.join(AVATAR_DIR, name), parsed.buf);
+  return { ok: true, url: AVATAR_PREFIX + name };
+}
+
 /** 校验失败的中文提示（前端直接弹） */
 function rejectMessage(reason) {
   switch (reason) {
@@ -109,6 +150,7 @@ function rejectMessage(reason) {
 }
 
 module.exports = {
-  MAX_FILES, MAX_BYTES, UPLOAD_DIR, URL_PREFIX,
-  parseDataUrl, sniff, saveReviewImages, rejectMessage
+  MAX_FILES, MAX_BYTES, UPLOAD_DIR, URL_PREFIX, SHOP_DIR, SHOP_PREFIX,
+  AVATAR_DIR, AVATAR_PREFIX,
+  parseDataUrl, sniff, saveReviewImages, saveShopLogo, saveUserAvatar, rejectMessage
 };

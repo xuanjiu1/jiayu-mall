@@ -41,6 +41,43 @@ async function ensureIndex(table, index, ddl) {
   return true;
 }
 
+/**
+ * 店铺 logo 放宽 + 用户封禁状态。
+ *
+ * logo 原来只有 16 个字符，只够存 emoji；支持上传图片后要存
+ * /uploads/shops/xxxx.jpg 这样的路径，必须放宽到 255。
+ * MODIFY COLUMN 是幂等的，反复执行没有副作用。
+ */
+async function migrateShopLogo() {
+  const row = await ex.prepare(`
+    SELECT CHARACTER_MAXIMUM_LENGTH len FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='merchants' AND COLUMN_NAME='logo'`).get();
+  if (row && Number(row.len) < 255) {
+    await ex.query('ALTER TABLE `merchants` MODIFY COLUMN `logo` VARCHAR(255) DEFAULT NULL');
+    console.log('[db] merchants.logo 已放宽到 255');
+  }
+  await ensureColumn('users', 'status', "VARCHAR(16) NOT NULL DEFAULT 'active'");
+
+  /*
+   * 买家头像从「只能存 emoji」放宽到「也能存上传路径」。
+   * VARCHAR(16) 装不下 /uploads/avatars/user-xxxxxxxx.jpg（38 个字符），
+   * 不放宽的话用户一换上传头像，MySQL 严格模式直接报「Data too long」。
+   */
+  const av = await ex.prepare(`
+    SELECT CHARACTER_MAXIMUM_LENGTH len FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='avatar'`).get();
+  if (av && Number(av.len) < 255) {
+    await ex.query('ALTER TABLE `users` MODIFY COLUMN `avatar` VARCHAR(255) DEFAULT NULL');
+    console.log('[db] users.avatar 已放宽到 255');
+  }
+}
+
+/** 评价回复：老库补两列（新库由 schema 直接建） */
+async function migrateReviewReply() {
+  await ensureColumn('reviews', 'merchant_reply', 'VARCHAR(500) DEFAULT NULL');
+  await ensureColumn('reviews', 'replied_at', 'VARCHAR(32) DEFAULT NULL');
+}
+
 /** 多商家相关的老库迁移：商品归属、订单行项归属 */
 async function migrateMerchant() {
   await ensureColumn('products', 'merchant_id', 'INT DEFAULT NULL');
@@ -129,6 +166,8 @@ async function init({ quiet = false } = {}) {
   await createTables();
   await migrateMerchant();
   await migrateReviewImages();
+  await migrateShopLogo();
+  await migrateReviewReply();
 
   let seeded = { products: 0, skus: 0 };
   let coupons = 0;
@@ -160,4 +199,4 @@ async function init({ quiet = false } = {}) {
   return { ...seeded, coupons, filled, merchants: merchants.merchants, linked };
 }
 
-module.exports = { init, createTables, ensureSkus, migrateMerchant, migrateReviewImages, backfillOrderItems };
+module.exports = { init, createTables, ensureSkus, migrateMerchant, migrateReviewImages, migrateShopLogo, migrateReviewReply, backfillOrderItems };

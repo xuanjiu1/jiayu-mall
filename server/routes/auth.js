@@ -8,12 +8,31 @@ const { ok, bad, wrap, cut, isPhone } = require('../lib/http');
 const { rateLimit } = require('../lib/rate-limit');
 const vc = require('../lib/verify-code');
 const repo = require('../repo/auth');
+const { saveUserAvatar, rejectMessage } = require('../lib/upload');
 
 const router = express.Router();
 
 const publicUser = row => ({
-  id: row.id, phone: row.phone, nickname: row.nickname, avatar: row.avatar, role: row.role || 'consumer'
+  id: row.id, phone: row.phone, nickname: row.nickname, avatar: row.avatar,
+  role: row.role || 'consumer', created_at: row.created_at
 });
+
+/**
+ * 头像兼容两种形态：内置 emoji（🙂🐱…，几个字符）和上传后的图片路径
+ * （/uploads/avatars/user-xxxx.jpg，约 38 个字符）。
+ * 原来一刀切 cut(s, 4)，路径会被截成 "/upl"，图片直接失效。
+ * 只接受本系统上传目录下的路径，不接受外链 —— 否则等于开放任意 URL 注入。
+ */
+function cutAvatar(v) {
+  const s = String(v || '').trim();
+  if (/^\/uploads\/avatars\/[\w.-]{1,80}$/.test(s)) return s;
+  /*
+   * 按码点截断，不能直接 slice：
+   * 组合 emoji（👨‍👩‍👧 由三个字符 + 连接符组成）被 slice 会切出半个，
+   * 存进库再读出来就是「�」。内置头像最多 4 个码点已经够用。
+   */
+  return [...s].slice(0, 4).join('');
+}
 
 /* ------------------------------ 图形验证码 ------------------------------ */
 
@@ -96,7 +115,7 @@ router.post('/login-sms', rateLimit({
     const id = await repo.insert(ex, {
       phone,
       password: hashPassword(crypto.randomBytes(18).toString('hex')),
-      nickname: `星友${phone.slice(-4)}`,
+      nickname: `佳屿用户${phone.slice(-4)}`,
       avatar: '🙂',
       role: 'consumer',
       createdAt: new Date().toISOString()
@@ -116,17 +135,38 @@ router.post('/register', rateLimit({ max: 8, message: '注册过于频繁，请�
   const phone = String(req.body?.phone || '');
   const password = String(req.body?.password || '');
   const nickname = cut(req.body?.nickname, 16);
+  const ip = req.ip;
 
   if (!isPhone(phone)) return bad(res, '请输入正确的手机号');
   if (password.length < 6) return bad(res, '密码至少 6 位');
   if (password.length > 32) return bad(res, '密码最多 32 位');
+
+  /*
+   * 人机校验：和登录用同一套策略。
+   * 之前注册接口完全不校验验证码，等于给「批量注册」留了个后门 ——
+   * 同一 IP 换手机号就能一直建号，连图形码都不用过。
+   * 现在 CAPTCHA_MODE=always 或该 IP 失败次数超阈值时，注册同样要过图形验证码。
+   */
+  const need = await vc.needCaptcha(ip, phone);
+  if (need) {
+    const check = await vc.checkCaptcha(req.body?.captchaId, req.body?.captchaCode);
+    // 存储不可用时放行（与登录一致），兜底靠接口限流
+    if (!check.ok && check.reason !== 'unavailable') {
+      return res.status(428).json({
+        code: 428,
+        message: vc.failureMessage(check),
+        needCaptcha: true
+      });
+    }
+  }
+
   if (await repo.existsPhone(ex, phone)) return bad(res, '该手机号已注册');
 
   const id = await repo.insert(ex, {
     phone,
     password: hashPassword(password),
-    nickname: nickname || `星友${phone.slice(-4)}`,
-    avatar: '🙂',
+    nickname: nickname || `佳屿用户${phone.slice(-4)}`,
+    avatar: '',
     role: 'consumer',
     createdAt: new Date().toISOString()
   });
@@ -177,6 +217,10 @@ router.post('/login', rateLimit({ max: 12, message: '登录尝试过于频繁，
     });
   }
 
+  if (row.status === 'banned') {
+    return res.status(403).json({ code: 403, message: '账号已被封禁，请联系客服' });
+  }
+
   await vc.clearLoginFail(ip, phone);
   ok(res, { token: sign({ uid: row.id }), user: publicUser(row) });
 }));
@@ -185,11 +229,21 @@ router.get('/me', auth, (req, res) => ok(res, req.user));
 
 router.patch('/me', auth, wrap(async (req, res) => {
   const nickname = cut(req.body?.nickname, 16);
-  const avatar = cut(req.body?.avatar, 4);
+  const avatar = req.body?.avatar !== undefined ? cutAvatar(req.body.avatar) : undefined;
   if (nickname && nickname.length < 2) return bad(res, '昵称至少 2 个字符');
 
   await repo.updateProfile(ex, req.user.id, { nickname, avatar });
   ok(res, await repo.findById(ex, req.user.id), '资料已更新');
+}));
+
+/**
+ * 头像上传：前端用 canvas 压到 240×240 再以 data URL 提交。
+ * 返回的是可直接存进 users.avatar 的路径，由前端在「保存」时一并提交。
+ */
+router.post('/avatar', auth, rateLimit({ max: 20, message: '上传过于频繁，请稍后再试', keyOf: req => `u${req.user.id}` }), wrap(async (req, res) => {
+  const r = await saveUserAvatar(req.body?.image);
+  if (!r.ok) return bad(res, rejectMessage(r.reason));
+  ok(res, { url: r.url }, '头像已上传');
 }));
 
 module.exports = router;

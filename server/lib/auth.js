@@ -41,6 +41,15 @@ async function auth(req, res, next) {
     const user = await repoAuth.findById(ex, payload.uid);
     if (!user) return res.status(401).json({ code: 401, message: '账号不存在' });
 
+    /*
+     * 封禁要立刻生效。
+     * 令牌是无状态的、有效期 7 天，只靠登录接口拦是不够的 ——
+     * 已被封的账号拿着旧 token 还能继续下单。
+     */
+    if (user.status === 'banned') {
+      return res.status(403).json({ code: 403, message: '账号已被封禁，请联系客服' });
+    }
+
     req.user = user;
     next();
   } catch (err) {
