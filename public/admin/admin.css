@@ -8,8 +8,11 @@
   --text: #1b1b1f;
   --text-2: #5f6673;
   --text-3: #9aa1ab;
+  --text-1: #1b1b1f;   /* 一级文字：之前只有 2/3 级，引用 --text-1 的地方全都没生效 */
+  --bg-2: #f7f8fa;
   --line: #ecedf0;
   --ok: #17945f;
+  --danger: #dc2626;
   --warn: #b47500;
   --radius: 12px;
   --shadow: 0 2px 12px rgba(23, 26, 40, .06);
@@ -192,8 +195,20 @@ table.list tr:hover td { background: #fcfcfd; }
 .badge.approved { background: #e8f6ef; color: var(--ok); }
 .badge.rejected { background: #fdeceb; color: #c0392b; }
 .badge.cancelled { background: #f3f4f6; color: var(--text-3); }
-.row-actions { display: flex; gap: 8px; white-space: nowrap; }
-.row-actions button { border: 0; background: transparent; color: var(--primary); font-size: 12.5px; cursor: pointer; padding: 0; }
+.row-actions { display: flex; align-items: center; white-space: nowrap; }
+.row-actions button {
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 0 9px;
+  line-height: 1.4;
+}
+/* 用细竖线分隔，否则两个动作词会读成一个词（「编辑下架」） */
+.row-actions button + button { border-left: 1px solid #eceef2; }
+.row-actions button:first-child { padding-left: 0; }
+.row-actions button:last-child { padding-right: 0; }
 .row-actions button:hover { text-decoration: underline; }
 .row-actions .danger { color: #c0392b; }
 
@@ -276,10 +291,182 @@ table.list tr:hover td { background: #fcfcfd; }
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 22px; border-radius: 10px;
   background: linear-gradient(135deg, #fff4ee, #ffe8dc);
+  overflow: hidden;
 }
+.shop-logo img { width: 100%; height: 100%; object-fit: cover; }
 .field textarea {
   width: 100%; padding: 10px 12px; border: 1px solid var(--line, #e6e8ee);
   border-radius: 10px; font: inherit; resize: vertical;
   background: #fff; color: inherit; outline: none;
 }
 .field textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(255, 77, 45, .1); }
+
+
+/* ======================= 登录门（重制） ======================= */
+
+/*
+ * 原来是一整片 #f0f2f5 灰底 + 白卡，像内部测试页。
+ * 这里改成深色底 + 暖光晕，和后台侧边栏的深色呼应，
+ * 一眼能看出「这是平台运营入口」而不是普通表单。
+ */
+
+.gate {
+  background:
+    radial-gradient(900px 480px at 50% -8%, rgba(255, 138, 92, .18), transparent 62%),
+    radial-gradient(700px 380px at 92% 108%, rgba(90, 160, 255, .10), transparent 60%),
+    linear-gradient(180deg, #1b2130 0%, #0f131c 100%);
+}
+
+.gate-card {
+  width: 424px;
+  padding: 34px 34px 28px;
+  border-radius: 20px;
+  box-shadow: 0 32px 80px rgba(0, 0, 0, .46), 0 0 0 1px rgba(255, 255, 255, .06);
+}
+
+.gate-brand { margin-bottom: 22px; }
+.gate-brand .brand-mark {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  font-size: 22px;
+  box-shadow: 0 6px 18px rgba(255, 138, 92, .28);
+}
+.gate-brand b { font-size: 17px; }
+.gate-brand em { font-size: 10px; letter-spacing: 2px; }
+
+.gate-card h2 { font-size: 22px; letter-spacing: .3px; margin-bottom: 8px; }
+.gate-tip { font-size: 12.5px; line-height: 1.7; margin-bottom: 22px; }
+
+.gate-card .field { margin-bottom: 16px; }
+.gate-card .field label { font-size: 12.5px; margin-bottom: 7px; }
+.gate-card .field input {
+  height: 46px;
+  border-radius: 10px;
+  font-size: 14px;
+  transition: border-color .18s, box-shadow .18s;
+}
+.gate-card .btn-primary {
+  height: 46px;
+  width: 100%;
+  border-radius: 10px;
+  font-size: 15px;
+  letter-spacing: 1px;
+  background: linear-gradient(135deg, #ff7a4d, #f0421f);
+  box-shadow: 0 8px 20px rgba(240, 66, 31, .28);
+}
+.gate-card .btn-primary:hover { filter: brightness(1.04); }
+.gate-card .btn-primary:disabled { opacity: .6; box-shadow: none; }
+
+.gate-back {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+
+/* ======================= 重置密码结果 ======================= */
+
+/*
+ * 一次性密码要能被一眼看清、手动复制。
+ * 用等宽字体 + 大字距，避免 l/1/I、O/0 看混。
+ */
+.new-pwd {
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: #f6f8fb;
+  border: 1px dashed #d5dbe6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: #1b2130;
+  text-align: center;
+  user-select: all;
+  word-break: break-all;
+}
+
+
+/* ======================= 数据报表 ======================= */
+
+/* 折线 / 柱状图：容器相对定位，浮层才能跟着鼠标走 */
+.trend-chart { position: relative; width: 100%; padding: 2px 0 0; color: #6b7280; }
+.trend-chart svg { overflow: visible; }
+.trend-chart .trend-bar { transition: opacity .15s ease; }
+
+.trend-tip {
+  position: absolute;
+  z-index: 5;
+  min-width: 96px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #e8eaee;
+  box-shadow: 0 6px 20px rgba(17, 24, 39, .1);
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #374151;
+  transition: left .08s linear, top .08s linear;
+}
+.trend-tip i { display: block; font-style: normal; color: #9aa1ab; font-size: 11px; }
+.trend-tip b { font-size: 15px; color: #111827; }
+
+.cat-row {
+  display: grid;
+  grid-template-columns: 74px 1fr 92px 52px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  font-size: 12.5px;
+}
+.cat-name { color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-val { text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.cat-pct { text-align: right; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+.share-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #f1f3f7;
+  overflow: hidden;
+}
+.share-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #8fb4ff, #3b6dfb);
+}
+
+.rank-no {
+  flex: 0 0 22px; width: 22px; height: 22px;
+  border-radius: 6px; background: #f1f3f7; color: var(--text-2);
+  font-size: 11.5px; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+
+/* ======================= 操作日志 ======================= */
+
+/*
+ * 动作标签按大类着色，一眼能分出「这是商品的事还是钱的事」。
+ * 颜色只做辅助，文字本身已经说明动作。
+ */
+.audit-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #f1f3f7;
+  color: #4b5563;
+}
+.audit-tag.product { background: #eef2ff; color: #4b5bd6; }
+.audit-tag.order { background: #e8f7ee; color: #1a8f4c; }
+.audit-tag.refund { background: #fdecec; color: #c0392b; }
+.audit-tag.merchant { background: #fff4e5; color: #b26a00; }
+.audit-tag.user { background: #f3ecff; color: #6c40c9; }
+.audit-tag.coupon { background: #ffeef6; color: #b6346f; }
+.audit-tag.stock { background: #e6f6f7; color: #0f7a83; }
+.audit-tag.freight { background: #eef7e8; color: #4c8a2b; }
+.audit-tag.review { background: #fff8e1; color: #9a7b00; }

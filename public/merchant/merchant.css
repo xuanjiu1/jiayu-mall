@@ -8,8 +8,11 @@
   --text: #1b1b1f;
   --text-2: #5f6673;
   --text-3: #9aa1ab;
+  --text-1: #1b1b1f;   /* 一级文字：之前只有 2/3 级，引用 --text-1 的地方全都没生效 */
+  --bg-2: #f7f8fa;
   --line: #ecedf0;
   --ok: #17945f;
+  --danger: #dc2626;
   --warn: #b47500;
   --radius: 12px;
   --shadow: 0 2px 12px rgba(23, 26, 40, .06);
@@ -98,7 +101,13 @@ table { border-collapse: collapse; width: 100%; }
 .topbar h1 { font-size: 19px; margin: 0; }
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 18px; font-size: 12.5px; }
 .who { display: flex; align-items: center; gap: 6px; background: #fff; border: 1px solid var(--line); padding: 5px 12px; border-radius: 999px; }
-.who i { font-style: normal; }
+.who i { font-style: normal; display: flex; align-items: center; }
+.who i img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  object-fit: cover;
+}
 
 /* --------------------------------- 卡片 --------------------------------- */
 .grid-kpi { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
@@ -190,8 +199,20 @@ table.list tr:hover td { background: #fcfcfd; }
 .badge.approved { background: #e8f6ef; color: var(--ok); }
 .badge.rejected { background: #fdeceb; color: #c0392b; }
 .badge.cancelled { background: #f3f4f6; color: var(--text-3); }
-.row-actions { display: flex; gap: 8px; white-space: nowrap; }
-.row-actions button { border: 0; background: transparent; color: var(--primary); font-size: 12.5px; cursor: pointer; padding: 0; }
+.row-actions { display: flex; align-items: center; white-space: nowrap; }
+.row-actions button {
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 0 9px;
+  line-height: 1.4;
+}
+/* 用细竖线分隔，否则两个动作词会读成一个词（「编辑下架」） */
+.row-actions button + button { border-left: 1px solid #eceef2; }
+.row-actions button:first-child { padding-left: 0; }
+.row-actions button:last-child { padding-right: 0; }
 .row-actions button:hover { text-decoration: underline; }
 .row-actions .danger { color: #c0392b; }
 
@@ -281,3 +302,313 @@ table.list tr:hover td { background: #fcfcfd; }
   background: #fff; color: inherit; outline: none;
 }
 .field textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(15, 159, 122, .12); }
+
+
+/* ======================= 登录门 / 入驻申请（重制） ======================= */
+
+/*
+ * 商家端用青绿主色（和店铺经营相关），背景做浅色渐变 + 光晕，
+ * 和前台橙色、后台深色区分开，三个入口一眼能分辨。
+ */
+
+.gate {
+  background:
+    radial-gradient(820px 460px at 50% -6%, rgba(82, 224, 181, .16), transparent 62%),
+    radial-gradient(620px 360px at 6% 104%, rgba(120, 200, 255, .12), transparent 58%),
+    linear-gradient(180deg, #f7fbf9 0%, #eef6f2 100%);
+}
+
+.gate-card {
+  width: 412px;
+  padding: 34px 34px 28px;
+  border-radius: 20px;
+  box-shadow: 0 28px 64px rgba(16, 49, 42, .14), 0 0 0 1px rgba(16, 49, 42, .04);
+}
+
+.gate-brand { margin-bottom: 22px; }
+.gate-brand .brand-mark {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  font-size: 22px;
+  background: #10312a;
+  color: #52e0b5;
+  box-shadow: 0 8px 20px rgba(16, 49, 42, .22);
+}
+.gate-brand b { font-size: 17px; }
+.gate-brand em { font-size: 10px; letter-spacing: 2px; }
+
+.gate-card h2 { font-size: 22px; letter-spacing: .3px; margin-bottom: 8px; }
+.gate-tip { font-size: 12.5px; line-height: 1.7; margin-bottom: 22px; }
+.gate-tip a { color: #12916f; font-weight: 600; }
+
+.gate-card .field { margin-bottom: 16px; }
+.gate-card .field label { font-size: 12.5px; margin-bottom: 7px; }
+.gate-card .field input {
+  height: 46px;
+  border-radius: 10px;
+  font-size: 14px;
+  transition: border-color .18s, box-shadow .18s;
+}
+.gate-card .field input:focus {
+  border-color: #17a884;
+  box-shadow: 0 0 0 3px rgba(23, 168, 132, .12);
+}
+.gate-card .btn-primary {
+  height: 46px;
+  width: 100%;
+  border-radius: 10px;
+  font-size: 15px;
+  letter-spacing: 1px;
+  background: linear-gradient(135deg, #17b98c, #0e8e6b);
+  box-shadow: 0 8px 20px rgba(14, 142, 107, .26);
+}
+.gate-card .btn-primary:hover { filter: brightness(1.04); }
+.gate-card .btn-primary:disabled { opacity: .6; box-shadow: none; }
+
+.gate-back {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e6eeea;
+  font-size: 12.5px;
+}
+
+/* ======================= 店铺图标选择器 ======================= */
+
+/*
+ * 原来是单个 emoji 输入框：Windows 下敲不出 emoji，
+ * 商家实际只能用默认图标。改成预设点选。
+ */
+
+.logo-picker {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 6px;
+  padding: 10px;
+  background: var(--bg-2, #f7f8fa);
+  border-radius: 10px;
+}
+
+.logo-opt {
+  height: 38px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: #fff;
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color .15s, transform .12s, box-shadow .15s;
+}
+.logo-opt:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0, 0, 0, .08); }
+.logo-opt.on {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(255, 80, 0, .14);
+}
+
+.logo-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.logo-now b { font-size: 20px; line-height: 1; }
+.logo-now .muted { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
+
+@media (max-width: 900px) {
+  .logo-picker { grid-template-columns: repeat(7, 1fr); }
+}
+
+
+/* ======================= 批量操作条 ======================= */
+
+/*
+ * 勾选后从工具栏下方滑出，明确「这些操作只作用于当前勾选项」。
+ * 默认 hidden，用 flex 而不是 block：里面的按钮要横向排。
+ */
+
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  margin: 0 16px 10px;
+  border-radius: 8px;
+  background: #fff8f3;
+  border: 1px solid #ffe0cd;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.bulk-bar[hidden] { display: none; }
+.bulk-count { margin-right: 4px; color: var(--text-2); }
+.bulk-count b { color: var(--primary); font-size: 14px; margin: 0 2px; }
+.bulk-clear {
+  margin-left: auto;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 0;
+}
+.bulk-clear:hover { color: var(--primary); }
+
+/* 勾选框统一大小，避免各浏览器默认尺寸不一 */
+.list input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+/* ======================= 库存状态 ======================= */
+
+.list .stock-out {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.list .flow-up { color: var(--ok); font-weight: 600; }
+.list .flow-down { color: var(--danger); font-weight: 600; }
+
+
+/* 店铺图标预览：emoji 与上传图共用同一个方框，切换时不跳布局 */
+.logo-preview {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  line-height: 1;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.logo-preview img { width: 100%; height: 100%; object-fit: cover; }
+.logo-actions { display: flex; align-items: center; gap: 8px; }
+
+
+/* ======================= 经营分析 ======================= */
+
+/* 折线图：容器定为相对定位，浮层才好跟着鼠标走 */
+.trend-chart { position: relative; width: 100%; padding: 2px 0 0; color: #6b7280; }
+.trend-chart svg { overflow: visible; }
+
+/* 柱状：悬停时其它柱淡出，靠透明度过渡而不是瞬间跳变 */
+.trend-chart .trend-bar { transition: opacity .15s ease; }
+
+/* 标题旁的日均：小一号、弱一档，是注解不是结论 */
+.chart-sub {
+  margin-left: 10px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 悬停浮层：白底 + 细边 + 轻投影，不抢数据本身的注意力 */
+.trend-tip {
+  position: absolute;
+  z-index: 5;
+  min-width: 96px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #e8eaee;
+  box-shadow: 0 6px 20px rgba(17, 24, 39, .1);
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #374151;
+  transition: left .08s linear, top .08s linear;
+}
+.trend-tip i { display: block; font-style: normal; color: #9aa1ab; font-size: 11px; }
+.trend-tip b { font-size: 15px; color: #111827; }
+
+/* 环比：涨绿跌红（后台是经营视角，涨是好事） */
+.delta { font-weight: 700; }
+.delta.up { color: #16a34a; }
+.delta.down { color: #dc2626; }
+.delta.flat { color: var(--text-3); }
+
+.rank-no {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #f1f3f7;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+tr:nth-child(1) .rank-no { background: #fff1e6; color: #ff6a00; }
+tr:nth-child(2) .rank-no { background: #f0f4ff; color: #4b6bfb; }
+tr:nth-child(3) .rank-no { background: #f4f0ff; color: #7c5cf0; }
+
+.share-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #f1f3f7;
+  overflow: hidden;
+}
+.share-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #ffb27a, #ff6a00);
+}
+
+/* ======================= 评价管理 ======================= */
+
+.rv-list { padding: 4px 0; }
+.rv-item { padding: 16px 20px; border-bottom: 1px solid #f2f4f8; }
+.rv-item:last-child { border-bottom: 0; }
+
+.rv-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.rv-user { font-size: 13px; font-weight: 600; color: var(--text-1); }
+.rv-stars { color: #f5a623; letter-spacing: 1px; font-size: 13px; }
+.rv-time { margin-left: auto; font-size: 12px; color: var(--text-3); }
+
+.rv-body { padding-left: 2px; }
+.rv-prod {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; color: var(--text-2);
+  margin-bottom: 6px;
+}
+.rv-prod img { width: 26px; height: 26px; border-radius: 6px; object-fit: cover; background: #f6f7f9; }
+
+.rv-content { margin: 0 0 8px; font-size: 13.5px; line-height: 1.75; color: var(--text-1); }
+.rv-imgs { display: flex; gap: 6px; margin-bottom: 10px; }
+.rv-imgs img { width: 62px; height: 62px; border-radius: 8px; object-fit: cover; background: #f6f7f9; }
+
+.rv-reply {
+  background: #f8f9fb;
+  border-left: 3px solid var(--primary);
+  border-radius: 0 8px 8px 0;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--text-2);
+}
+.rv-reply b { display: block; color: var(--text-1); font-size: 12px; margin-bottom: 3px; }
+.rv-reply em { display: block; font-style: normal; color: var(--text-3); font-size: 11.5px; margin-top: 4px; }
+
+.rv-quote {
+  background: #f8f9fb; border-radius: 8px; padding: 10px 12px;
+  font-size: 13px; line-height: 1.7; color: var(--text-2); margin-bottom: 14px;
+}
+
+/* 表单里的勾选行 */
+.chk-row {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13px; color: var(--text-2); cursor: pointer;
+  margin-top: 4px;
+}
+.chk-row input { width: 15px; height: 15px; accent-color: var(--primary); }

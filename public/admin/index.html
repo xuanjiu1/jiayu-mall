@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>佳屿平台 · 运营管理</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2322262f'/%3E%3Cpath d='M16 7l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L7.2 13.5l6.1-.9z' fill='%23ff8a5c'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/admin/admin.css">
+<link rel="stylesheet" href="/admin/admin.css?v=20261124l">
 </head>
 <body>
 
@@ -18,16 +18,12 @@
     </div>
     <h2>平台管理登录</h2>
     <p class="gate-tip">仅限平台管理员访问。商家请用商家账号登录<a href="/merchant/">商家工作台</a>，买家请前往<a href="/">商城</a></p>
-    <form id="gateForm">
-      <div class="field"><label>管理员手机号</label><input id="gPhone" maxlength="11" placeholder="请输入手机号" autocomplete="username"></div>
-      <div class="field"><label>密码</label><input id="gPass" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
+    <form id="gateForm" autocomplete="off">
+      <div class="field"><label>管理员账号</label><input id="gPhone" maxlength="20" placeholder="例如 18800000000 或内部账号" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label>密码</label><input id="gPass" type="password" placeholder="请输入密码" autocomplete="new-password" maxlength="32" spellcheck="false"></div>
       <div class="gate-err" id="gErr" hidden></div>
       <button class="btn btn-primary" type="submit" id="gBtn">登 录</button>
     </form>
-    <div class="gate-demo">
-      <span>演示账号</span>
-      <button type="button" id="gFill">18800000000 / admin888</button>
-    </div>
     <a class="gate-back" href="/">← 返回商城前台</a>
   </div>
 </div>
@@ -41,14 +37,17 @@
     </div>
     <nav class="side-nav" id="sideNav">
       <a href="#/dashboard" data-view="dashboard">📊 平台看板</a>
+      <a href="#/reports" data-view="reports">📊 数据报表</a>
+      <a href="#/users" data-view="users">👥 用户管理</a>
       <a href="#/merchants" data-view="merchants">🏪 商家管理 <span class="nav-dot" id="merchantDot" hidden></span></a>
       <a href="#/products" data-view="products">📦 商品管理</a>
       <a href="#/orders" data-view="orders">🧾 订单管理</a>
       <a href="#/refunds" data-view="refunds">↩️ 售后管理 <span class="nav-dot" id="refundDot" hidden></span></a>
       <a href="#/coupons" data-view="coupons">🎫 优惠券</a>
+      <a href="#/audit" data-view="audit">📝 操作日志</a>
     </nav>
     <div class="side-foot">
-      <a href="/merchant/" target="_blank">商家工作台 ↗</a>
+      <a href="/merchant/" target="_blank" title="商家端与平台端会话独立，需要单独用商家账号登录">商家工作台（需商家账号）↗</a>
       <a href="/" target="_blank">商城前台 ↗</a>
       <button id="logout">退出登录</button>
     </div>
@@ -69,6 +68,6 @@
 <div id="toastRoot" class="toast-root"></div>
 <div id="modalRoot"></div>
 
-<script type="module" src="/admin/admin.js"></script>
+<script type="module" src="/admin/admin.js?v=20261124l"></script>
 </body>
 </html>

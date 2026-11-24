@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>佳屿商家 · 工作台</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310312a'/%3E%3Cpath d='M8 12h16l-1.2 12H9.2z' fill='none' stroke='%2352e0b5' stroke-width='2'/%3E%3Cpath d='M12 12V9a4 4 0 018 0v3' fill='none' stroke='%2352e0b5' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/merchant/merchant.css">
+<link rel="stylesheet" href="/merchant/merchant.css?v=20261124l">
 </head>
 <body>
 
@@ -18,16 +18,12 @@
     </div>
     <h2>商家登录</h2>
     <p class="gate-tip">用商家账号登录，管理本店商品、订单与售后。还不是商家？<a href="/merchant/#/join" id="joinLink">申请入驻</a></p>
-    <form id="gateForm">
-      <div class="field"><label>商家手机号</label><input id="gPhone" maxlength="11" placeholder="请输入手机号" autocomplete="username"></div>
-      <div class="field"><label>密码</label><input id="gPass" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
+    <form id="gateForm" autocomplete="off">
+      <div class="field"><label>商家账号</label><input id="gPhone" maxlength="20" placeholder="例如 13900000001 或内部账号" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label>密码</label><input id="gPass" type="password" placeholder="请输入密码" autocomplete="new-password" maxlength="32" spellcheck="false"></div>
       <div class="gate-err" id="gErr" hidden></div>
       <button class="btn btn-primary" type="submit" id="gBtn">登 录</button>
     </form>
-    <div class="gate-demo">
-      <span>演示商家</span>
-      <button type="button" id="gFill">13900000001 / merchant888</button>
-    </div>
     <a class="gate-back" href="/">← 返回商城前台</a>
   </div>
 </div>
@@ -75,9 +71,14 @@
     </div>
     <nav class="side-nav" id="sideNav">
       <a href="#/dashboard" data-view="dashboard">📈 经营概况</a>
+      <a href="#/analytics" data-view="analytics">📊 经营分析</a>
       <a href="#/products" data-view="products">📦 商品管理</a>
+      <a href="#/stock" data-view="stock">🗃️ 库存中心</a>
       <a href="#/orders" data-view="orders">🧾 订单发货 <span class="nav-dot" id="orderDot" hidden></span></a>
       <a href="#/refunds" data-view="refunds">↩️ 售后处理 <span class="nav-dot" id="refundDot" hidden></span></a>
+      <a href="#/reviews" data-view="reviews">💬 评价管理</a>
+      <a href="#/settlements" data-view="settlements">🧾 结算账单</a>
+      <a href="#/freight" data-view="freight">🚚 运费模板</a>
       <a href="#/shop" data-view="shop">🏪 店铺设置</a>
     </nav>
     <div class="side-foot">
@@ -101,6 +102,6 @@
 <div id="toastRoot" class="toast-root"></div>
 <div id="modalRoot"></div>
 
-<script type="module" src="/merchant/merchant.js"></script>
+<script type="module" src="/merchant/merchant.js?v=20261124l"></script>
 </body>
 </html>

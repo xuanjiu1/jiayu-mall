@@ -1,11 +1,23 @@
 /* 佳屿后台 · 管理端逻辑 */
-const TOKEN_KEY = 'jy_token';
-const USER_KEY = 'jy_user';
+/*
+ * 平台端用自己的会话键，不与管理端/商城共用。
+ * 共用会让「管理端登录 → 打开商家工作台」变成免密进入。
+ */
+import { trendChartBox as trendChart, mountTrendChart } from '/js/chart.js';
+
+const TOKEN_KEY = 'jy_admin_token';
+const USER_KEY = 'jy_admin_user';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => `¥${Number(n || 0).toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+
+/** 店铺 logo：可能是 emoji，也可能是商家上传的图片路径 */
+function logoHtml(v) {
+  const s = String(v || '🏪');
+  return /^\/uploads\//.test(s) ? `<img src="${esc(s)}" alt="店铺图标">` : esc(s);
+}
 const dt = iso => {
   if (!iso) return '—';
   const d = new Date(iso), p = n => String(n).padStart(2, '0');
@@ -62,8 +74,51 @@ function logout() {
   $('#gate').hidden = false;
 }
 
+/* ---------------------------- 数据兜底工具 ---------------------------- */
+
+/**
+ * 分页数据规范化。
+ *
+ * 后端约定返回 { list, total, page, pages }，但只要有一个接口漏字段，
+ * 模板里的 `${d.page} / ${d.pages}` 就会把 "undefined / undefined" 打到页面上，
+ * 而且 `d.page - 1` 会算成 NaN，翻页按钮直接失效。
+ * 在数据入口统一补一次，下游就不用到处写 `|| 1`。
+ */
+function normPager(d, countKeys = []) {
+  const out = (d && typeof d === 'object') ? d : {};
+  out.list = Array.isArray(out.list) ? out.list : [];
+  out.total = Number(out.total) || out.list.length;
+  out.page = Number(out.page) || 1;
+  out.pages = Math.max(1, Number(out.pages) || Math.ceil(out.total / 10) || 1);
+  const c = (out.counts && typeof out.counts === 'object') ? out.counts : {};
+  countKeys.forEach(k => { c[k] = Number(c[k]) || 0; });
+  out.counts = c;
+  return out;
+}
+
+/** 数字兜底：字段缺失时不要打出 undefined / NaN */
+function num(v, dft = 0) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : dft;
+}
+
 function currentUser() {
   try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; }
+}
+
+/**
+ * 清空登录门里的账号密码。
+ *
+ * 浏览器密码管理器按 domain 记住上次成功的凭据，autocomplete="off"
+ * 并不能阻止它回填（同域登录过商城前台 jiayu，后台一打开就自动带上
+ * jiayu/123456，看起来像把密码写死在页面里）。
+ * 显示登录门时主动清一次。
+ */
+function clearGateInputs() {
+  const u = $('#gPhone');
+  const p2 = $('#gPass');
+  if (u) u.value = '';
+  if (p2) p2.value = '';
 }
 
 function boot() {
@@ -71,6 +126,7 @@ function boot() {
   if (!localStorage.getItem(TOKEN_KEY) || user?.role !== 'admin') {
     $('#gate').hidden = false;
     $('#app').hidden = true;
+    clearGateInputs();
     return;
   }
   $('#gate').hidden = true;
@@ -113,11 +169,13 @@ $('#gateForm').addEventListener('submit', async e => {
   }
 });
 
-$('#gFill').onclick = () => { $('#gPhone').value = '18800000000'; $('#gPass').value = 'admin888'; };
 $('#logout').onclick = logout;
 
 /* --------------------------------- 路由 --------------------------------- */
-const TITLES = { dashboard: '平台看板', merchants: '商家管理', products: '商品管理', orders: '订单管理', refunds: '售后管理', coupons: '优惠券运营' };
+const TITLES = {
+  dashboard: '平台看板', reports: '数据报表', users: '用户管理', merchants: '商家管理',
+  products: '商品管理', orders: '订单管理', refunds: '售后管理', coupons: '优惠券运营', audit: '操作日志'
+};
 
 function route() {
   const view = (location.hash.replace(/^#\//, '') || 'dashboard').split('?')[0];
@@ -125,17 +183,40 @@ function route() {
   $('#pageTitle').textContent = TITLES[name];
   $$('#sideNav a').forEach(a => a.classList.toggle('on', a.dataset.view === name));
   $('#view').innerHTML = `<div class="skeleton" style="height:280px;margin-top:8px"></div>`;
-  ({ dashboard: viewDashboard, merchants: viewMerchants, products: viewProducts, orders: viewOrders, refunds: viewRefunds, coupons: viewCoupons })[name]();
+  ({ dashboard: viewDashboard, reports: viewReports, users: viewUsers, merchants: viewMerchants, products: viewProducts, orders: viewOrders, refunds: viewRefunds, coupons: viewCoupons, audit: viewAudit })[name]();
 }
 
 window.addEventListener('hashchange', route);
 
 /* -------------------------------- 数据看板 -------------------------------- */
 async function viewDashboard() {
-  const d = await req('/api/admin/stats');
-  const k = d.kpi;
-  const max = Math.max(1, ...d.trend.map(t => t.amount));
-  const totalShare = Math.max(1, d.categoryShare.reduce((s, c) => s + c.amount, 0));
+  const raw = await req('/api/admin/stats');
+  /*
+   * 看板是所有后台页里最容易白屏的一页：kpi 少一个字段，
+   * `k.todaySales.toLocaleString()` 就抛错，整页留白。
+   * 这里把用到的结构全部补成安全值。
+   */
+  const k = {
+    todaySales: num(raw?.kpi?.todaySales),
+    todayOrders: num(raw?.kpi?.todayOrders),
+    pendingShip: num(raw?.kpi?.pendingShip),
+    totalGmv: num(raw?.kpi?.totalGmv),
+    paidOrders: num(raw?.kpi?.paidOrders),
+    activeProducts: num(raw?.kpi?.activeProducts),
+    products: num(raw?.kpi?.products),
+    lowStock: num(raw?.kpi?.lowStock),
+    pendingMerchants: num(raw?.kpi?.pendingMerchants),
+    users: num(raw?.kpi?.users),
+    merchants: num(raw?.kpi?.merchants)
+  };
+  const d = {
+    kpi: k,
+    trend: Array.isArray(raw?.trend) ? raw.trend : [],
+    categoryShare: Array.isArray(raw?.categoryShare) ? raw.categoryShare : [],
+    topProducts: Array.isArray(raw?.topProducts) ? raw.topProducts : []
+  };
+  const max = Math.max(1, ...d.trend.map(t => num(t.amount)));
+  const totalShare = Math.max(1, d.categoryShare.reduce((s2, c) => s2 + num(c.amount), 0));
 
   $('#view').innerHTML = `
     <div class="grid-kpi">
@@ -209,9 +290,9 @@ async function viewDashboard() {
         <div class="panel-head"><h3>运营提醒</h3></div>
         <div class="panel-body">
           <div class="rank-row"><span style="font-size:16px">🚚</span><span class="rank-title">待发货订单</span><b class="rank-val">${k.pendingShip} 笔</b></div>
-          <div class="rank-row"><span style="font-size:16px">⚠️</span><span class="rank-title">低库存商品（<30 件）</span><b class="rank-val">${k.lowStock} 款</b></div>
+          <div class="rank-row"><span style="font-size:16px">⚠️</span><span class="rank-title">低库存商品（<30 件）</span><b class="rank-val">${k.lowStock || 0} 款</b></div>
           <div class="rank-row"><span style="font-size:16px">🏪</span><span class="rank-title">入驻商家</span><b class="rank-val">${k.merchants || 0} 家${k.pendingMerchants ? ` · <span style="color:#b26a00">${k.pendingMerchants} 家待审核</span>` : ''}</b></div>
-          <div class="rank-row"><span style="font-size:16px">👥</span><span class="rank-title">注册用户</span><b class="rank-val">${k.users} 人</b></div>
+          <div class="rank-row"><span style="font-size:16px">👥</span><span class="rank-title">注册用户</span><b class="rank-val">${k.users || 0} 人</b></div>
           <div style="margin-top:14px;display:flex;gap:8px">
             <a class="btn btn-plain btn-sm" href="#/orders?status=paid">去发货</a>
             <a class="btn btn-plain btn-sm" href="#/products">管理商品</a>
@@ -222,12 +303,397 @@ async function viewDashboard() {
     </div>`;
 }
 
+
+
+/* 趋势图与商家端共用 /js/chart.js，避免两边各写一份、改一家忘一家 */
+
+/* ------------------------------ 数据报表（B4） ------------------------------ */
+
+let reportRange = { from: '', to: '' };
+
+function dateNDaysAgo(n) {
+  return new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+}
+
+async function viewReports() {
+  if (!reportRange.to) reportRange.to = new Date().toISOString().slice(0, 10);
+  if (!reportRange.from) reportRange.from = dateNDaysAgo(29);
+
+  const qs = new URLSearchParams({ from: reportRange.from, to: reportRange.to });
+  const d = await req(`/api/admin/reports?${qs}`);
+  const s = d?.summary || {};
+  const trend = Array.isArray(d?.trend) ? d.trend : [];
+  const cats = Array.isArray(d?.categories) ? d.categories : [];
+  const shops = Array.isArray(d?.merchants) ? d.merchants : [];
+
+  $('#view').innerHTML = `
+    <div class="toolbar" style="margin-bottom:12px">
+      <div class="seg" id="rptQuick">
+        ${[['7', '近 7 天'], ['30', '近 30 天'], ['m', '本月']].map(([v, l]) => `<button data-quick="${v}">${l}</button>`).join('')}
+      </div>
+      <input type="date" id="rptFrom" value="${esc(reportRange.from)}" style="width:auto">
+      <span class="muted">至</span>
+      <input type="date" id="rptTo" value="${esc(reportRange.to)}" style="width:auto">
+      <button class="btn btn-primary btn-sm" id="rptGo">查询</button>
+      <button class="btn btn-plain btn-sm" id="rptExport" style="margin-left:auto">导出 CSV</button>
+    </div>
+
+    <div class="grid-kpi">
+      <div class="kpi accent">
+        <div class="label">💰 成交额 GMV</div>
+        <div class="val"><small>¥</small>${num(s.gmv).toLocaleString('zh-CN')}</div>
+        <div class="sub">覆盖 ${num(d?.range?.days)} 天</div>
+      </div>
+      <div class="kpi">
+        <div class="label">🧾 有效订单</div>
+        <div class="val">${num(s.paidOrders).toLocaleString('zh-CN')}</div>
+        <div class="sub">全部订单 ${num(s.orders)} 笔</div>
+      </div>
+      <div class="kpi">
+        <div class="label">🛒 客单价</div>
+        <div class="val"><small>¥</small>${num(s.aov).toFixed(2)}</div>
+        <div class="sub">GMV ÷ 有效订单</div>
+      </div>
+      <div class="kpi">
+        <div class="label">↩️ 退款率</div>
+        <div class="val" style="color:${num(s.refundRate) > 5 ? 'var(--danger)' : 'var(--ok)'}">${num(s.refundRate)}%</div>
+        <div class="sub">${num(s.refundOrders)} 笔退款</div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <div class="panel-head"><h3>成交趋势</h3><span class="right">${esc(reportRange.from)} ~ ${esc(reportRange.to)}</span></div>
+      <div class="panel-body">
+        ${trend.length ? trendChart() : '<div class="empty" style="padding:40px 0"><p>所选区间没有成交</p></div>'}
+      </div>
+    </div>
+
+    <div class="two-col" style="margin-top:16px">
+      <div class="panel">
+        <div class="panel-head"><h3>类目占比</h3><span class="right">按成交额</span></div>
+        <div class="panel-body">
+          ${cats.length ? cats.map(c => `
+            <div class="cat-row">
+              <span class="cat-name">${esc(c.name)}</span>
+              <div class="share-bar"><i style="width:${Math.min(100, c.share)}%"></i></div>
+              <span class="cat-val">${money(c.amount)}</span>
+              <span class="cat-pct">${c.share}%</span>
+            </div>`).join('') : '<div class="empty" style="padding:30px 0"><p>暂无数据</p></div>'}
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>商家排行</h3><span class="right">Top ${shops.length || 10}</span></div>
+        <div class="panel-body">
+          ${shops.length ? `
+            <table class="list" style="font-size:12.5px">
+              <thead><tr><th style="width:46%">店铺</th><th>成交额</th><th>订单</th></tr></thead>
+              <tbody>
+                ${shops.map((m, i) => `<tr>
+                  <td><div class="prod-cell">
+                    <span class="rank-no">${i + 1}</span>
+                    <span class="shop-logo" style="width:28px;height:28px;font-size:15px">${logoHtml(m.logo)}</span>
+                    <div class="t">${esc(m.name)}</div>
+                  </div></td>
+                  <td class="price">${money(m.amount)}</td>
+                  <td>${num(m.orders)}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>` : '<div class="empty" style="padding:30px 0"><p>暂无数据</p></div>'}
+        </div>
+      </div>
+    </div>`;
+
+  // 图表按容器真实宽度绘制，必须等 DOM 落地后再挂
+  if (trend.length) {
+    mountTrendChart($('.trend-chart'), trend, { valueKey: 'amount', unit: '¥' });
+  }
+
+  const reload = () => {
+    reportRange.from = $('#rptFrom').value || dateNDaysAgo(29);
+    reportRange.to = $('#rptTo').value || new Date().toISOString().slice(0, 10);
+    viewReports();
+  };
+
+  $('#rptGo').onclick = reload;
+  $('#rptFrom').onchange = reload;
+  $('#rptTo').onchange = reload;
+
+  $('#rptQuick').addEventListener('click', e => {
+    const b = e.target.closest('button[data-quick]');
+    if (!b) return;
+    const v = b.dataset.quick;
+    if (v === 'm') {
+      const now = new Date();
+      reportRange.from = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+      reportRange.to = now.toISOString().slice(0, 10);
+    } else {
+      reportRange.to = new Date().toISOString().slice(0, 10);
+      reportRange.from = dateNDaysAgo(Number(v) - 1);
+    }
+    viewReports();
+  });
+
+  /* 导出：把趋势、类目、商家三段拼进一个 CSV，Excel 能直接打开 */
+  $('#rptExport').onclick = () => {
+    const lines = [];
+    const q = v => `"${String(v).replace(/"/g, '""')}"`;
+
+    lines.push(`报表区间,${q(reportRange.from)},${q(reportRange.to)}`);
+    lines.push('');
+    lines.push('日期,成交额,订单数,退款额');
+    trend.forEach(t => lines.push([t.date, t.amount, t.orders, t.refund].join(',')));
+    lines.push('');
+    lines.push('类目,成交额,占比%');
+    cats.forEach(c => lines.push([q(c.name), c.amount, c.share].join(',')));
+    lines.push('');
+    lines.push('店铺,成交额,订单数');
+    shops.forEach(m => lines.push([q(m.name), m.amount, m.orders].join(',')));
+
+    // \ufeff 是 BOM，不加的话 Excel 打开中文会乱码
+    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `佳屿报表_${reportRange.from}_${reportRange.to}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    toast('报表已导出', 'ok');
+  };
+}
+
+/* ------------------------------ 操作日志（B7） ------------------------------ */
+
+let auditQuery = { action: 'all', q: '', page: 1 };
+
+const AUDIT_GROUPS = [
+  ['all', '全部'],
+  ['product', '商品'],
+  ['order', '订单'],
+  ['refund', '售后'],
+  ['merchant', '商家'],
+  ['user', '用户'],
+  ['coupon', '优惠券'],
+  ['stock', '库存'],
+  ['freight', '运费'],
+  ['review', '评价']
+];
+
+const ROLE_TEXT = { admin: '平台', merchant: '商家', consumer: '买家' };
+
+async function viewAudit() {
+  const d = normPager(await req(`/api/admin/audit?${new URLSearchParams(auditQuery)}`));
+  const g = d.groups || {};
+
+  $('#view').innerHTML = `
+    <div class="panel">
+      <div class="toolbar">
+        <input type="text" id="aq" placeholder="搜索操作人 / 内容 / 对象 ID" value="${esc(auditQuery.q)}">
+        <div class="seg" id="aseg">
+          ${AUDIT_GROUPS.map(([v, l]) => {
+            const n = v === 'all' ? num(g.all ?? d.total) : num(g[v]);
+            return `<button data-action="${v}" class="${auditQuery.action === v ? 'on' : ''}">${l}${n ? ` ${n}` : ''}</button>`;
+          }).join('')}
+        </div>
+        <span class="spacer">共 ${d.total} 条</span>
+      </div>
+
+      <table class="list">
+        <thead><tr>
+          <th style="width:150px">时间</th><th style="width:150px">操作人</th><th style="width:110px">动作</th>
+          <th>对象</th><th style="width:40%">详情</th><th style="width:120px">IP</th>
+        </tr></thead>
+        <tbody>
+          ${d.list.map(a => `
+            <tr>
+              <td class="muted" style="font-size:12.5px">${dt(a.createdAt)}</td>
+              <td>
+                <div style="font-size:12.5px">${esc(a.actorName)}</div>
+                <div class="s">${esc(ROLE_TEXT[a.actorRole] || a.actorRole || '—')}</div>
+              </td>
+              <td><span class="audit-tag ${esc(String(a.action).split('.')[0])}">${esc(a.actionText)}</span></td>
+              <td class="muted" style="font-size:12.5px">
+                ${a.targetType ? `${esc(a.targetType)}${a.targetId != null ? ` #${a.targetId}` : ''}` : '—'}
+              </td>
+              <td style="font-size:12.5px;line-height:1.7">${esc(a.detail || '—')}</td>
+              <td class="muted" style="font-size:12px;font-family:ui-monospace,monospace">${esc(a.ip || '—')}</td>
+            </tr>`).join('') || '<tr><td colspan="6"><div class="empty"><p>还没有操作记录</p></div></td></tr>'}
+        </tbody>
+      </table>
+
+      <div class="pager">
+        <span>第 <b>${d.page}</b> / ${d.pages} 页</span>
+        <button data-page="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>上一页</button>
+        <button data-page="${d.page + 1}" ${d.page >= d.pages ? 'disabled' : ''}>下一页</button>
+      </div>
+    </div>`;
+
+  $('#aq').addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      auditQuery.q = e.target.value.trim();
+      auditQuery.page = 1;
+      viewAudit();
+    }
+  });
+
+  $('#aseg').addEventListener('click', e => {
+    const b = e.target.closest('button[data-action]');
+    if (!b) return;
+    auditQuery.action = b.dataset.action;
+    auditQuery.page = 1;
+    viewAudit();
+  });
+
+  $$('.pager button[data-page]').forEach(b => b.onclick = () => {
+    auditQuery.page = Number(b.dataset.page);
+    viewAudit();
+  });
+}
+
+/* -------------------------------- 用户管理 -------------------------------- */
+
+let userQuery = { role: 'all', status: 'all', q: '', page: 1 };
+
+async function viewUsers() {
+  const d = normPager(await req(`/api/admin/users?${new URLSearchParams(userQuery)}`));
+  const c = d.counts || {};
+
+  $('#view').innerHTML = `
+    <div class="panel">
+      <div class="toolbar">
+        <input type="text" id="uq" placeholder="搜索昵称或手机号" value="${esc(userQuery.q)}">
+        <div class="seg" id="useg">
+          ${[['all', `全部 ${num(c.all)}`], ['consumer', `买家 ${num(c.consumer)}`],
+             ['merchant', `商家 ${num(c.merchant)}`], ['admin', `管理员 ${num(c.admin)}`]]
+            .map(([v, l]) => `<button data-role="${v}" class="${userQuery.role === v ? 'on' : ''}">${l}</button>`).join('')}
+        </div>
+        <div class="seg" id="useg2">
+          ${[['all', '不限状态'], ['active', `正常 ${num(c.active)}`], ['banned', `已封禁 ${num(c.banned)}`]]
+            .map(([v, l]) => `<button data-status="${v}" class="${userQuery.status === v ? 'on' : ''}">${l}</button>`).join('')}
+        </div>
+      </div>
+
+      <table class="list">
+        <thead><tr>
+          <th style="width:26%">用户</th><th>手机号</th><th>角色</th><th>订单 / 消费</th><th>状态</th><th>注册时间</th><th style="width:160px">操作</th>
+        </tr></thead>
+        <tbody>
+          ${d.list.map(u => `
+            <tr>
+              <td>
+                <div class="prod-cell">
+                  <span class="shop-logo">${u.avatar ? esc(u.avatar) : '👤'}</span>
+                  <div style="min-width:0">
+                    <div class="t" title="${esc(u.nickname)}">${esc(u.nickname)}</div>
+                    <div class="s">#${u.id}${u.shopName ? ` · ${esc(u.shopName)}` : ''}</div>
+                  </div>
+                </div>
+              </td>
+              <td style="font-family:ui-monospace,monospace;font-size:12.5px">${esc(u.phone)}</td>
+              <td><span class="badge ${u.role === 'admin' ? 'on' : u.role === 'merchant' ? 'pending' : 'off'}">${esc(u.roleText)}</span></td>
+              <td>
+                <div style="font-size:12.5px">${num(u.orderCount)} 单</div>
+                <div class="s">${money(num(u.spend))}</div>
+              </td>
+              <td><span class="badge ${u.banned ? 'off' : 'on'}">${u.banned ? '已封禁' : '正常'}</span></td>
+              <td class="muted" style="font-size:12.5px">${dt(u.createdAt)}</td>
+              <td class="row-actions">
+                <button data-reset="${u.id}">重置密码</button>
+                ${u.banned
+                  ? `<button data-unban="${u.id}">解封</button>`
+                  : `<button data-ban="${u.id}" class="danger">封禁</button>`}
+              </td>
+            </tr>`).join('') || '<tr><td colspan="7"><div class="empty"><p>没有匹配的用户</p></div></td></tr>'}
+        </tbody>
+      </table>
+      <div class="pager">
+        <span>第 <b>${d.page}</b> / ${d.pages} 页</span>
+        <button data-page="${d.page - 1}" ${d.page <= 1 ? 'disabled' : ''}>上一页</button>
+        <button data-page="${d.page + 1}" ${d.page >= d.pages ? 'disabled' : ''}>下一页</button>
+      </div>
+    </div>`;
+
+  const find = id => d.list.find(x => x.id === Number(id));
+
+  $('#uq').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { userQuery.q = e.target.value.trim(); userQuery.page = 1; viewUsers(); }
+  });
+  $('#useg').addEventListener('click', e => {
+    const b = e.target.closest('button[data-role]');
+    if (!b) return;
+    userQuery.role = b.dataset.role; userQuery.page = 1; viewUsers();
+  });
+  $('#useg2').addEventListener('click', e => {
+    const b = e.target.closest('button[data-status]');
+    if (!b) return;
+    userQuery.status = b.dataset.status; userQuery.page = 1; viewUsers();
+  });
+  $$('.pager button[data-page]').forEach(b => b.onclick = () => {
+    userQuery.page = Number(b.dataset.page); viewUsers();
+  });
+
+  const setStatus = async (u, status) => {
+    try {
+      await req(`/api/admin/users/${u.id}/status`, { method: 'POST', body: { status } });
+      toast(status === 'banned' ? `已封禁「${u.nickname}」` : `已解封「${u.nickname}」`, 'ok');
+      viewUsers();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+
+  $$('[data-ban]').forEach(b => b.onclick = () => {
+    const u = find(b.dataset.ban);
+    if (!u) return;
+    modal({
+      title: `封禁「${u.nickname}」`,
+      body: `
+        <div style="font-size:13px;color:var(--text-2);line-height:1.9">
+          封禁后该账号立即无法登录，已登录的会话也会失效；其历史订单与数据不受影响，可随时解封。
+        </div>`,
+      footer: '<button class="btn btn-plain" data-c>取消</button><button class="btn btn-primary" data-ok>确认封禁</button>',
+      onMount(el, close) {
+        el.querySelector('[data-c]').onclick = close;
+        el.querySelector('[data-ok]').onclick = () => { close(); setStatus(u, 'banned'); };
+      }
+    });
+  });
+
+  $$('[data-unban]').forEach(b => b.onclick = () => {
+    const u = find(b.dataset.unban);
+    if (u) setStatus(u, 'active');
+  });
+
+  $$('[data-reset]').forEach(b => b.onclick = async () => {
+    const u = find(b.dataset.reset);
+    if (!u) return;
+    b.disabled = true;
+    try {
+      const r = await req(`/api/admin/users/${u.id}/reset-password`, { method: 'POST' });
+      modal({
+        title: `「${u.nickname}」的新密码`,
+        body: `
+          <div style="font-size:13px;color:var(--text-2);line-height:1.9;margin-bottom:14px">
+            密码已重置。这串密码只显示这一次，请立即复制并转告用户。
+          </div>
+          <div class="new-pwd">${esc(r.password)}</div>
+          <div class="form-tip" style="margin-top:12px">
+            用户下次登录后建议自行修改密码；此操作不会影响其历史订单与数据。
+          </div>`,
+        footer: '<button class="btn btn-primary btn-sm" data-c>我已记下</button>',
+        onMount(el, close) { el.querySelector('[data-c]').onclick = close; }
+      });
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      b.disabled = false;
+    }
+  });
+}
+
 /* -------------------------------- 商家管理 -------------------------------- */
 let merQuery = { q: '', status: 'all', page: 1 };
 const MERCHANT_BADGE = { pending: 'pending', active: 'on', suspended: 'off', rejected: 'off' };
 
 async function viewMerchants() {
-  const d = await req(`/api/admin/merchants?${new URLSearchParams(merQuery)}`);
+  const d = normPager(await req(`/api/admin/merchants?${new URLSearchParams(merQuery)}`));
   const c = d.counts || {};
 
   $('#view').innerHTML = `
@@ -249,7 +715,7 @@ async function viewMerchants() {
             <tr>
               <td>
                 <div class="prod-cell">
-                  <span class="shop-logo">${esc(m.logo)}</span>
+                  <span class="shop-logo">${logoHtml(m.logo)}</span>
                   <div style="min-width:0">
                     <div class="t" title="${esc(m.name)}">${esc(m.name)}</div>
                     <div class="s">#${m.id} · ${esc(m.intro || '暂无简介')}</div>
@@ -347,7 +813,7 @@ function rejectMerchant(m) {
 let prodQuery = { q: '', status: 'all', page: 1 };
 
 async function viewProducts() {
-  const d = await req(`/api/admin/products?${new URLSearchParams(prodQuery)}`);
+  const d = normPager(await req(`/api/admin/products?${new URLSearchParams(prodQuery)}`));
   $('#view').innerHTML = `
     <div class="panel">
       <div class="toolbar">
@@ -466,7 +932,7 @@ async function editProduct(row) {
 let orderQuery = { status: 'all', q: '', page: 1 };
 
 async function viewOrders() {
-  const d = await req(`/api/admin/orders?${new URLSearchParams(orderQuery)}`);
+  const d = normPager(await req(`/api/admin/orders?${new URLSearchParams(orderQuery)}`));
   $('#view').innerHTML = `
     <div class="panel">
       <div class="toolbar">
@@ -624,7 +1090,7 @@ async function viewOrders() {
 let refundQuery = { status: 'pending', page: 1 };
 
 async function viewRefunds() {
-  const d = await req(`/api/admin/refunds?${new URLSearchParams(refundQuery)}`);
+  const d = normPager(await req(`/api/admin/refunds?${new URLSearchParams(refundQuery)}`));
   const dot = document.querySelector('#refundDot');
   if (dot) dot.hidden = !(d.counts?.pending > 0);
 
@@ -736,9 +1202,15 @@ async function viewRefunds() {
 
 /* ------------------------------- 优惠券运营 ------------------------------- */
 async function viewCoupons() {
-  const list = await req('/api/admin/coupons');
-  const totalClaimed = list.reduce((n, c) => n + c.claimed, 0);
-  const totalUsed = list.reduce((n, c) => n + c.used, 0);
+  const raw = await req('/api/admin/coupons');
+  /*
+   * 后端约定返回数组，但历史上出现过「包一层 {list,total}」的情况。
+   * 直接 list.reduce 会抛 "reduce is not a function"，整页白屏 ——
+   * 用户看到的就是「优惠券模块打不开」。
+   */
+  const list = Array.isArray(raw) ? raw : (raw?.list || []);
+  const totalClaimed = list.reduce((n, c) => n + num(c.claimed), 0);
+  const totalUsed = list.reduce((n, c) => n + num(c.used), 0);
 
   $('#view').innerHTML = `
     <div class="panel">
@@ -779,7 +1251,7 @@ async function viewCoupons() {
     const c = list.find(x => x.id === Number(b.dataset.toggle));
     try {
       await req(`/api/admin/coupons/${c.id}`, { method: 'PATCH', body: { status: c.status === 1 ? 0 : 1 } });
-      toast(c.status === 1 ? '已停发' : '已恢复发放', 'ok');
+      toast(c.status === 1 ? '已停发，买家端不再展示' : '已恢复发放', 'ok');
       viewCoupons();
     } catch (e) { toast(e.message, 'err'); }
   });
