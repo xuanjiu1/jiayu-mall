@@ -43,9 +43,9 @@ services:
       - /data/certs/jiayu:/etc/nginx/certs:ro
     mem_limit: 128m
     healthcheck:
-      # 只看「80 能不能响应」，不探 upstream：upstream 挂了由 keepalived 的
-      # chk_mall.sh 判断（它按 200/301/302/503 算健康，502 算不健康）
       # liveness：只判断 nginx 自身能响应，不碰后端。
+      # 后端是否可用由 keepalived 的 chk_mall.sh 判断（它打 8081/readyz，
+      # 按 200/301/302/503 算健康、502/000 算不健康）。
       # 打 8081/healthz 而不是 80：80 现在只做 301，探针会被跳转到 https，
       # 再因证书域名不符（127.0.0.1 vs 真实域名）判死。
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/healthz || exit 1"]

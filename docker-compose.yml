@@ -95,6 +95,10 @@ services:
       MALL_SECRET: ${MALL_SECRET:?请在 .env 中设置 MALL_SECRET}
     expose:
       - "3000"
+    volumes:
+      # 用户头像 / 店铺图标 / 评价晒图都落在 public/uploads。
+      # 不挂出来，重建容器（发版）就会把用户刚传的头像全部丢掉。
+      - uploads-data:/app/public/uploads
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -111,3 +115,4 @@ services:
 volumes:
   mysql-data:
   redis-data:
+  uploads-data:

@@ -13,3 +13,7 @@ test
 .env
 .env.*
 !.env.example
+.local
+
+# 用户上传（头像/店铺图标/晒图）：生产走 uploads-data 卷，不该打进镜像
+public/uploads

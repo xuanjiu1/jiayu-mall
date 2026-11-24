@@ -21,40 +21,158 @@
 
 ---
 
+### 初始账号（首次登录后请立即改密码）
+
+| 角色 | 手机号 | 密码 | 入口 |
+|---|---|---|---|
+| 管理员 | 18800000000 | admin888 | `/admin/` |
+| 商家 | 13900000001 | merchant888 | `/merchant/` |
+| 买家 | 自行注册 | — | `/#/login` |
+
+这些账号由 `server/seed-data.js` 写入。登录页上**不再提供「一键填充」按钮** ——
+把管理员密码印在页面上，等于对任何能打开页面的人公开后台入口。
+
 ## 1. 已完成
 
 - [x] 代码从「星购商城」更名为「佳屿商城」（`f588f40`），320 文件，自检 7/139/186 全过
-- [x] nginx 拆为独立入口层 `deploy/nginx/`
+- [x] nginx 拆为独立入口层 `deploy/nginx/`（编排名 `jiayu-nginx`，容器名 `nginx`）
 - [x] 清理旧环境：删除全部旧容器 + `/data/mysql`、`/data/redis`、`/data/uploads`
 - [x] 三台机器系统基线（hostname、时区、chrony、docker、swap）
 - [x] Harbor 主机规格确认（2C4G / 中国香港 D / 与三台同网段）
+- [x] Harbor 安装 + 代理项目 `dockerhub` + 业务项目 `jiayu`，三台配 insecure-registries 与日志轮转
+- [x] MySQL：node3 主（server_id 13）、node1/2 从（11/12），GTID 复制四项全 Yes
+- [x] Redis：node1 主、node2/3 从、三哨兵（`num-slaves:2`），主从切换演练通过
+- [x] 应用：node1 构建推 Harbor（tag `9791c17`），两台 pull 同 digest，双机 healthy
+- [x] 入口层：两台起 nginx，`peer=200` 双向，安全组补 3000（跨机 app 互访）
+- [x] keepalived：HaVip + `chk_mall.sh`，VIP 单点持有、故障 8 秒内漂移、`nopreempt` 不回切
+- [x] **HTTPS 上线（2026-11-23）**：阿里云 DV 证书部署两台，80 纯 301 / 443 TLS / 8081 探针独立，七条验证全过
 
-## 2. 进行中
+## 2. 待上线：v3.1（扫码登录 / 首页改版 / 个人中心 / 后台功能）
 
-- [ ] **第 3 步：node3 起 MySQL 主库**（`deploy/mysql/` 编排，`SERVER_ID=13`）
+**线上现状**：`jiayu.xiaojia.online` 跑的是 tag `9791c17` 的镜像，只有基础商城 + HTTPS。
+下面这些改动**只在本地工作区**（约 50 个文件），还没构建镜像、没推 Harbor、没部署。
+
+### 2.1 本地已完成、线上没有的东西
+
+| 模块 | 涉及文件 | 说明 |
+|---|---|---|
+| 扫码登录（后端） | `server/lib/qr-code.js`、`server/lib/qr-login.js`、`server/routes/qr.js`、`server/index.js` | 零依赖 QR 编码器（v1-10 / ECC M，用标准解码器验证 8/8 通过）+ Redis ticket 状态机（120s、一次性消费） |
+| 扫码登录（前端） | `public/js/views/qr-confirm.js`、`public/js/views/login.js`、`public/js/api.js` | 登录页左扫码右表单；手机端确认页 `#/qr/:ticket` |
+| 首页改版 | `public/index.html`、`public/css/shop.css`、`public/js/views/home.js`、`public/js/data/menu.js`、`public/js/app.js` | 淘宝式三段头部 + 四列首屏 + 圆形分类导航 + 分类弹层（77 组 / 528 词） |
+| 移动端适配 | `public/css/shop.css` | 768 断点重写：分类 4 列短名、频道行左对齐、排序栏横滚、秒杀 2 列 |
+| 秒杀商品 | `server/seed-data.js`、`server/routes/catalog.js` | 秒杀从 4 个补到 5 个（`seckillIds` 加 id=1） |
+| 频道落地页 | `public/js/data/channels.js`、`public/js/views/channel.js`、`public/js/app.js`、`public/index.html` | 直播 / 国家补贴 / 企业采购 / 佳屿超市 / 次日达 各有真实页面（原来多数指向 `#/list` 或秒杀页） |
+| 猜你喜欢整排 | `public/js/views/home.js`、`server/routes/catalog.js` | 推荐 20 个（5 列 ×4 排 / 2 列 ×10 排），并截到 10 的倍数保证最后一排不满的问题不再出现 |
+| 运营标签 | `server/seed-data.js` | 按类目给商品补「次日达 / 以旧换新 / 冷链配送」等标签，否则频道页只有 1~2 个商品 |
+| 帮助中心 | `public/js/data/help.js`、`public/js/views/help.js`、`public/js/app.js`、`public/index.html` | 页脚 11 个死链全部有了真实内容（购物流程 / 会员 / FAQ / 配送 / 售后 / 关于我们 / 联系我们） |
+| 滚动吸顶 | `public/css/shop.css`、`public/js/app.js` | 滚过首屏后头部收成一条 76px 的搜索条，移动端只留 56px |
+| 生产化清理 | `public/js/views/login.js`、`public/admin/*`、`public/merchant/*`、`public/index.html` | 删掉「技术演示」页脚说明、演示账号一键填充、验证码明文回显（改为仅本地调试可见） |
+| 注册安全 | `server/routes/auth.js` | 注册补人机校验（原来完全不校验验证码）；默认昵称从「星友」（改名残留）改为「佳屿用户」 |
+| 后台数据补齐 | `server/db/seed.js` | 种子商品补 `merchant_id`（原来全是 NULL，商家端什么都看不到）；新增 5 笔演示订单、2 张待处理售后、2 个额外商家（1 待审核 / 1 停用） |
+| 后台分页兜底 | `public/merchant/merchant.js`、`public/admin/admin.js` | 数据入口统一 `normPager()`；看板深层字段用 `num()` 兜底，避免 `undefined / undefined 页` 与整页白屏 |
+| 后台登录门 | `public/*/index.html`、`public/*/*.js` | 关闭浏览器自动填充（`autocomplete="off"` / `new-password`）并在显示登录门时清空输入；账号框支持用户名（`maxlength` 11→20） |
+| 商品批量操作 | `public/merchant/merchant.js`、`server/routes/merchant.js`、`server/repo/merchant.js` | 多选 + 全选，批量上架 / 下架 / 改价；一律带 `merchant_id` 边界，改不到别家商品 |
+| 库存中心 | 新增页 `#/stock`，`stock_logs` 表 | 概览（总数/低库存/缺货/库存总量）、按状态筛选、单个与批量补货、库存变动流水 |
+| 店铺图标上传 | `server/lib/upload.js`、`server/db/{schema,init}.js` | `merchants.logo` 放宽到 255，新增 `/uploads/shops` 目录与 `POST /api/merchant/logo`；前端 canvas 压到 400×400 再提交 |
+| 平台用户管理 | 新增页 `#/users`，`users.status` 字段 | 按角色/状态筛选、手机号脱敏、订单与消费统计、封禁/解封、重置随机密码；封禁后旧 token 立即失效 |
+| 库存演示数据 | `server/seed-data.js` | 5 个商品改成低库存/缺货（4 低 1 缺），否则库存中心的预警筛选永远是空的 |
+| 三端会话隔离 | `public/merchant/merchant.js`、`public/admin/admin.js` | 三端各用自己的 localStorage 键（`jy_token` / `jy_merchant_token` / `jy_admin_token`），管理端登录不再能免密打开商家工作台 |
+| 登录标识 | `public/js/views/login.js` | 商城登录接受手机号或字母开头的内部账号；注册仍只收 11 位手机号 |
+| 优惠券容错 | `public/admin/admin.js` | 券列表接口结构异常时兜底成数组，不再整页白屏 |
+| 经营分析 A1 | `#/analytics`，`/api/merchant/analytics` | 7/30/90 天趋势、环比、客单价、退款率、热销 Top10；趋势图用 SVG 手绘，不引图表库 |
+| 运费模板 A4 | `#/freight`，`freight_templates` 表 | 模板增删改、设默认、包邮门槛与适用地区；批量发货：订单多选 + 一次提交，逐单处理不回滚 |
+| 评价回复 A5 | `#/reviews`，`reviews.merchant_reply` | 全部/待回复/已回复/差评筛选，回复公开显示在商品详情页 |
+| 结算账单 A8 | `#/settlements`，`settlements` 表 | 按自然月归集成交/退款/应结，支持月度明细下钻 |
+| 数据报表 B4 | `#/reports`，`/api/admin/reports` | 日期区间、GMV/订单/客单价/退款率、趋势、类目占比、商家排行、导出 CSV |
+| 操作审计 B7 | `#/audit`，`audit_logs` 表，`lib/audit.js` | 记 20 类写操作（改价、发货、退款、审核、封禁、券、库存、评价、运费），按大类分组筛选 |
+| 移动端底部导航 | `public/js/app.js`、`public/css/shop.css` | 渲染完成后再复位滚动（真机上会停在页脚）；触摸设备用 pointerup 主动导航，避免第一次点按被滚动惯性吞掉；点当前 tab 回顶 |
+| 个人中心重构 | `public/js/views/user.js`、`public/css/shop.css`、`public/js/app.js` | 手机端内页顶栏（返回 + 标题）、头像网格布局、功能九宫格；收藏/优惠券/地址/资料拆成独立路由 `#/user/fav` 等，可刷新可分享 |
+| 头像上传 | `server/lib/upload.js`、`server/routes/auth.js`、`server/db/{schema,init}.js` | 内置 12 款 emoji + 上传照片（压到 240×240）；`users.avatar` 放宽到 255 存图片路径，老库启动自动 ALTER |
+| 趋势图统一 | `public/js/chart.js`、`merchant.js`、`admin.js` | 商家端与平台端共用一套：≤10 个点画柱状、长周期画折线，Y 轴整刻度 + 悬停浮层；不再两处各写一份 |
+| 列表分页 | `public/js/views/list.js`、`public/css/shop.css` | 每页 20 件（2/4/5 列都能排满）、补页码与「第 x / y 页」、落单卡片跨两列 |
+| 购物车与售后 | `public/js/views/cart.js`、`orders.js` | 数量控件重排、结算条分两行、评价与退款弹窗；后端接口本就有，这次只修前端布局与竞态 |
+| 上传目录独立卷 | `docker-compose.yml`、`.dockerignore` | 新增 `uploads-data:/app/public/uploads`；不挂卷的话发版重建容器会把头像/店铺图标/晒图全部清空 |
+
+### 2.2 上线步骤（下次接着做）
+
+```bash
+# 1) 本地：先提交并推送（工作区约 50 个文件）
+git add -A && git commit -m "..." && git push
+
+# 2) node1：拉代码、构建、推 Harbor（tag 用新 commit sha，别用 latest）
+cd /data/jiayu && git pull
+SHA=$(git rev-parse --short HEAD)
+docker build -t 172.25.128.1:80/jiayu/jiayu-mall:$SHA .
+docker push 172.25.128.1:80/jiayu/jiayu-mall:$SHA
+
+# 3) node2：拉同一 digest
+docker pull 172.25.128.1:80/jiayu/jiayu-mall:$SHA
+
+# 4) 两台：改 .env 的 APP_IMAGE 为新 sha，重建 app
+docker compose up -d --no-deps app
+#    注意：这一版新增了 uploads-data 卷，up 时会自动创建；
+#    不要用 docker restart，restart 不会应用新的卷与字段配置。
+
+# 5) 两台：reload 入口层（这一版把 CSS/JS 从 expires 1h 改成协商缓存）
+docker exec nginx nginx -t && docker exec nginx nginx -s reload
+
+# 6) 验证
+curl -s https://jiayu.xiaojia.online/api/health/ready          # 应 403（对外保护，正常）
+docker exec app wget -qO- http://127.0.0.1:3000/api/health/ready | head -c 200
+docker exec app ls -ld /app/public/uploads                     # 卷挂上了，owner 应为 node
+curl -sI https://jiayu.xiaojia.online/css/shop.css | grep -i cache-control   # 应为 no-cache
+```
+
+上线后第一件事：登录后在「个人中心 → 账户资料」传一张头像，然后 `docker compose up -d --no-deps app` 重建一次，
+确认头像还在 —— 这是验证 uploads 卷生效最直接的办法。
+
+### 2.3 三个必须注意的点
+
+1. **种子数据要不要重灌**。这一版 `seed.js` / `seed-data.js` 一共改了 5 处：秒杀补到 5 个、按类目补运营标签、商品补 `merchant_id`、新增 5 笔演示订单 + 2 张待处理售后 + 2 个额外商家、5 个商品改低库存。这些只在 `npm run reset`（清库重建）时写库。
+
+   - **线上现在是演示站、没有真实用户数据 → 直接 `npm run reset` 最省事**；
+   - 若已有真实数据，只补秒杀和标签（注意表名是 `products`，不是 `product`；`tags` 是 LONGTEXT，用 JSON 函数前要 CAST）：
+
+   ```sql
+   UPDATE products SET seckill_price = 2999, seckill_stock = 120, seckill_sold = 0 WHERE id = 1;
+
+   UPDATE products
+      SET tags = JSON_ARRAY_APPEND(CAST(tags AS JSON), '$', '次日达')
+    WHERE category_id IN (1, 3, 4, 5, 8)
+      AND JSON_SEARCH(CAST(tags AS JSON), 'one', '次日达') IS NULL;
+   ```
+
+   但**商家端仍会是空的**：商品 `merchant_id` 为 NULL 时工作台看不到任何商品，这部分只能 reset 或手工 UPDATE 指定归属。
+
+2. **新字段自动迁移，不用手工执行**。`users.avatar` 从 `VARCHAR(16)` 放宽到 255 由 `server/db/init.js` 在应用启动时完成，日志里会出现 `[db] users.avatar 已放宽到 255`。没看到这行说明迁移没跑到，要去查启动日志。
+
+3. **二维码地址自动跟随域名**。`originOf()` 取 `req.protocol + host`，nginx 已配 `proxy_set_header Host $host` 和 `X-Forwarded-Proto`，所以线上生成的码是 `https://jiayu.xiaojia.online/#/qr/xxx`，不需要手工指定。要强制固定再加 `PUBLIC_ORIGIN` 环境变量。
 
 ---
 
-## 3. 剩余步骤
+## 3. 进行中
+
+- [ ] **镜像上线**（第 2.2 节，当前唯一阻塞项）
+- [ ] **三端功能验收**（上线之后，在真实库上走一遍）
+  - 买家：扫码登录 → 浏览 → 加购 → 下单 → 支付 → 确认收货 → 评价 → 申请退款
+  - 商家：看板 → 发货 → 评价回复 → 运费模板 → 库存补货
+  - 管理员：商家审核 → 用户封禁 → 数据报表 → 操作日志
+- [ ] **备份演练**（node3：`npm run backup` + `npm run backup:verify`）
+
+---
+
+## 4. 后续（不阻塞当前版本）
 
 | # | 步骤 | 在哪 | 命令要点 | 验证点 |
 |---|---|---|---|---|
-| 4 | 建库与账号 | node3 | `CREATE DATABASE jiayu` + `jiayu`/`jiayu_ro` | `SELECT user,host FROM mysql.user` |
-| 5 | MySQL 从库 ×2 | node1、node2 | `ROLE=replica`、`SERVER_ID=11/12`、`PRIVATE_IP` 改本机 | `server_id` 分别为 11/12 |
-| 6 | 开复制 | node1、node2 | `CHANGE REPLICATION SOURCE TO ... SOURCE_AUTO_POSITION=1` | `IO=Yes` `SQL=Yes` `Behind=0` |
-| 7 | Redis 主 | node1 | `deploy/redis/docker-compose.yml` | `role:master` |
-| 8 | Redis 从 ×2 | node2、node3 | 叠加 `docker-compose.replica.yml`，`PRIMARY_IP=172.25.133.216` | `master_link_status:up` |
-| 9 | 哨兵 ×3 | 三台 | `docker-compose.sentinel.yml` | `num-slaves:2`、`num-other-sentinels:2` |
-| 10 | 应用 | node1、node2 | `up -d --no-deps app`（先写 `.env`） | `/api/health/ready` 返回 `db:ok` `topology:sentinel` |
-| 11 | 入口层 | node1、node2 | `cd deploy/nginx && docker compose up -d` | 80 返回 200，keepalived 恢复 MASTER |
-| 12 | 入口验证 | 任意 | `curl http://172.25.133.100/` 与 EIP | 双 200 |
-| 13 | 域名 | DNS 控制台 | `jiayu.xiaojia.online` → `47.242.20.6` | `nslookup` + 浏览器 |
-| 14 | 三端验收 | 浏览器 | 买家/商家/管理员 | 三端功能正常 |
-| 15 | 镜像仓库接入 | harbor + node1/2 | 见第 4 节 | `docker pull` 成功 |
+| 1 | 证书续期提醒 | 日历 | 2027-01-19 起可续（到期 2027-02-19） | 见 `docs/https.md` 第六节 |
+| 2 | Harbor 生产化 | harbor | 上 HTTPS + 不可变 tag + 扫描门禁 | 见本文第 5.1 节 |
+
+> 上线与验收见第 3 节；基础设施施工段（库 → 缓存 → 应用 → 入口 → TLS）已全部打通，原表的第 3~15 步已勾掉。
 
 ---
 
-## 4. 镜像仓库（Harbor）
+## 5. 镜像仓库（Harbor）
 
 | 项 | 当前决定 |
 |---|---|
@@ -64,7 +182,7 @@
 | 客户端 | node1 / node2 配 `insecure-registries` |
 | 镜像命名 | `172.25.128.1/jiayu/jiayu-mall:<git-sha>` |
 
-### 4.1 后续：换域名 + HTTPS（刻意保留为练习项）
+### 5.1 后续：换域名 + HTTPS（刻意保留为练习项）
 
 现在用 IP 是为了少一层变量。等业务跑通后，**故意做一次「仓库地址迁移」**，完整走一遍真实运维会遇到的事：
 
@@ -85,14 +203,17 @@
 
 ---
 
-## 5. 交接前检查清单
+## 6. 交接前检查清单
 
 ```
 [ ] 四台都能互相 ping 通，安全组无遗漏
 [ ] MySQL：server_id 13/11/12、GTID ON、从库 IO/SQL=Yes
 [ ] Redis：1 主 2 从 + 3 哨兵，num-slaves=2 / num-other-sentinels=2
 [ ] 应用：两台 healthy，topology=sentinel、nodes=3、db=ok
-[ ] 入口：VIP 只在一台，内网 VIP 与公网 EIP 均 200
+[ ] 入口：VIP 只在一台；80 返 301、443 返 200
+[ ] TLS：Verify return code 0（链完整），有效期未过期
+[ ] 暴露面：8081 外网不可达，/api/health* 公网返 403
+[ ] keepalived：chk_mall 打 8081/readyz，reload 前后 VIP 未漂
 [ ] 切换演练：停 nginx → 8 秒内漂移 → 恢复不回切
 [ ] 镜像仓库：两台能 pull，镜像 tag 用 git sha
 [ ] 备份：能导出并可恢复（backup:verify）
@@ -102,7 +223,7 @@
 
 ---
 
-## 6. 决策记录
+## 7. 决策记录
 
 | 决策 | 选择 | 理由 | 何时重评 |
 |---|---|---|---|
@@ -117,3 +238,21 @@
 | 镜像来源 | **模式 B：全部走 Harbor 代理缓存** | 单出口、可审计、免 Docker Hub 限流、离线可用 | 后续加不可变 tag + 扫描门禁 + 签名准入 |
 | 基础镜像注入 | `ARG BASE_IMAGE`，生产由 `.env` 传入 Harbor 路径 | 本地开发仍可用 Docker Hub，不被内网依赖绑死 | — |
 | 回切策略 | `nopreempt` 不回切 | 避免 VIP 反复抖动 | 需要固定主时人工 failover |
+| 入口变更方式 | 先 `compose run --rm --no-deps nginx nginx -t`，再 `up -d` | 一次性容器验证新配置，线上仍用旧容器服务，失败不影响用户 | — |
+| keepalived 变更 | `reload` 而非 `restart` | restart 释放 VIP 闪断 1~3 秒；reload 原地重载不摘 VIP | — |
+| 变更顺序 | 先备后主（backup → master） | 出错时 VIP 不动，用户无感 | — |
+| 探针端口 | 8081 只发布到 `127.0.0.1` | 探针不在公网路径上，且不走 TLS 无需 `-k` 跳证书校验 | 接入 SLB 健康检查后重评 |
+| 分页字段兜底 | 数据入口统一 `normPager()`，不在模板里写 `|| 1` | 一个接口漏字段就会打出 `undefined / undefined 页`，且 `page-1` 变 NaN 让翻页失效；入口收口一次，下游永远安全 | — |
+| 后台登录表单 | `autocomplete="off"` + 显示登录门时清空 | 浏览器按 domain 记住凭据，同域登录过前台就会把账号密码填进后台登录门，观感像代码写死了密码 | 真接 SSO 后不再需要 |
+| 演示数据 | 种子订单/售后随商品一起灌 | 只有商品没有订单时，发货、同意退款、商家审核这些动作全都没东西可点，验收走不完 | 生产环境关掉 seed |
+| 库存改动方式 | 补货 = 把库存设成目标值，不走「加 N」 | 目标值幂等：网络重试或重复点击不会把库存叠上去；同时落一条 `stock_logs`，改库存永远有痕迹 | 接 WMS 后改为单据驱动 |
+| 批量操作边界 | 每条 SQL 都带 `merchant_id`，字段走白名单分支 | 前端传的 ids 可能混进别家商品；拼字段名会直接变成注入面 | — |
+| 店铺 logo 形态 | emoji 与图片路径共用一列（255），只接受 `/uploads/shops/` 前缀 | 只为两个字符的场景加一张表不划算；限定前缀避免外链注入 | 有多图需求时拆 `shop_assets` 表 |
+| 封禁实现 | `users.status` + 鉴权中间件每次查库校验 | 令牌是无状态 7 天有效，只在登录接口拦不够——已被封的账号拿旧 token 仍能下单 | 上 Redis 后改令牌撤销列表 |
+| 会话存储 | 三端各自独立的 localStorage 键 | 共用 `jy_token` 时，管理端登录后打开商家端会直接进工作台，等于跨端免密；三个角色边界本该各自独立 | 接统一 SSO 后改单点登录 + 角色路由 |
+| 登录后跳转 | 商城登录后留在前台，不再自动跳后台 | 会话隔离后跳过去立刻撞上那边的登录门，用户刚看到「登录成功」又被要求登录，只会以为失败 | 做「一键切换端」时用显式入口 + 二次确认 |
+| 登录标识 | 手机号或字母账号，注册只收手机号 | 种子里的运营账号是字母（jiayu），后端早就能认，前端写死手机号正则把它们挡在门外 | 正式环境可关闭字母账号 |
+| 图表实现 | SVG 手绘 + viewBox 拉伸，不引图表库 | 项目依赖只有 express/mysql2/redis，为两张折线图引入 200KB 图表包不划算 | 图表类型变多时改 ECharts |
+| 批量发货策略 | 逐单处理，不做大事务 | 单笔失败（快递接口抖动、状态不符）不该把其他单的成功回滚；失败原因逐条返回给商家 | 接电子面单后改为批量下单接口 |
+| 补货/结算口径 | 补货设目标值；结算按自然月归集 | 目标值幂等；按月归集与财务对账口径一致，不用额外跑定时任务生成账单 | 接财务系统后改为单据驱动 |
+| 审计写入 | 独立 try/catch，失败只打日志 | 审计不能把业务带崩；但也不能静默丢，日志里留 warn 便于告警 | 上 ELK 后改异步投递 |

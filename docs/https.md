@@ -2,6 +2,9 @@
 
 > 目标：`https://jiayu.xiaojia.online` 可访问，80 自动跳 443，证书在两台机器上一致，
 > 续期有明确 SOP 和提醒，不靠"记得去换"。
+>
+> **只想照着敲命令** → 看 `docs/https-runbook.md`（纯操作手册，含每步期望输出与回滚方案）。
+> 本文讲原理与决策理由，两者配合阅读。
 
 ## 一、证书来源：阿里云个人测试证书（免费）
 
@@ -103,17 +106,22 @@ UPSTREAM_FILE=ha/upstream.conf
 EOF
 ```
 
-### 4.2 先语法检查（在容器外无法直接跑，用一次性容器）
+### 4.2 先语法检查（用 compose 起一次性容器，不动线上）
 
 ```bash
-docker run --rm \
-  -v /opt/jiayu/deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro \
-  -v /opt/jiayu/deploy/ha/upstream.conf:/etc/nginx/conf.d/00-upstream.conf:ro \
-  -v /data/certs/jiayu:/etc/nginx/certs:ro \
-  172.25.128.1/dockerhub/library/nginx:1.27-alpine nginx -t
+cd /opt/jiayu/deploy/nginx
+docker compose run --rm --no-deps nginx nginx -t
 ```
 
-期望 `syntax is ok` / `test is successful`。**这一步失败就别重启线上 nginx**，否则会直接停站。
+期望 `syntax is ok` / `test is successful`。**这一步失败就别重建线上容器**，否则会直接停站。
+
+三个要点：
+
+| 点 | 说明 |
+|---|---|
+| 为什么用 `compose run` 而不是 `docker run` | 它复用**同一个服务定义**（镜像、三个挂载、环境变量），测的就是待上线的那套配置，不会漏挂载 |
+| 为什么会话是"一次性"的 | `run` 创建临时容器执行完命令即删除（`--rm`），不发布端口、不接管流量 |
+| 为什么不 `docker exec nginx nginx -t` | 运行中的容器挂的是**旧配置、旧证书目录**，测它没有意义；而且新配置若语法错误，`up -d` 会直接起不来 |
 
 ### 4.3 重建入口层容器（新端口 + 新挂载必须重建，restart 不生效）
 
@@ -137,6 +145,37 @@ ECS 控制台 → 安全组 → 入方向 → 手动添加：
 | 自定义 TCP | `443/443` | `0.0.0.0/0` | HTTPS 对外 |
 
 （80 那条之前已经开了。）
+
+### 4.5 keepalived 探针切换（先备后主，reload 代替 restart）
+
+入口层探针口从 `80` 挪到 `8081` 后，keepalived 的检查脚本必须跟着换，否则它还在打一个已经不做健康检查的端口。
+
+```bash
+# 两台都要做，但顺序是「先备后主」
+install -m 755 deploy/ha/chk_mall.sh /etc/keepalived/chk_mall.sh
+bash /etc/keepalived/chk_mall.sh; echo "exit=$?"   # 必须先看到 exit=0
+systemctl reload keepalived
+sleep 5 && journalctl -u keepalived -n 15 --no-pager
+```
+
+三条硬要求：
+
+1. **先备后主**：先动 backup（VIP 不在它身上，出错不影响用户），日志干净后再动 master。
+2. **`reload` 不是 `restart`**：`restart` 会让 keepalived 进程退出，master 一退出立刻释放 VIP，流量闪断 1~3 秒。
+   `reload`（SIGHUP）原地重读配置、重拉脚本子进程，VIP 全程不摘。
+3. **`exit=0` 是前置门槛**：脚本单独跑不通就不要 reload。否则重启瞬间被判定不健康，
+   该节点权重被降，VIP 可能莫名漂走。
+
+日志判定：
+
+| 日志行 | 含义 |
+|---|---|
+| `VRRP_Script(chk_mall) considered successful on reload` | 脚本被认作健康，通过 |
+| `(VI_MALL) setting VIPs.` | 本机是 master，VIP 装回 |
+| `(VI_MALL) removing VIPs.` | 本机是 backup，正常让出（**只删不加**才是问题） |
+| `Script ... exited with status 1` | 脚本失败，立刻回滚脚本 |
+
+`reload` 前后 vrrp 子进程 PID 不变，是判断"原地重载、未闪断"的直接证据。
 
 ## 五、验证（七条）
 
@@ -223,6 +262,19 @@ location = /api/health {
 
 原因是它返回 `db / replica / cache` 状态，等于免费给攻击者一个"服务拓扑探测接口"。
 外部 Uptime 监控要探活就探 `/`（返回 200 首页），不要探健康端点。
+
+### 5.3 三条实测误判（2026-11-23 首上线记录）
+
+三种情况都是"命令敲对了，但路径或来源判断错了"，留档避免重复踩：
+
+| 现象 | 真实原因 | 正确做法 |
+|---|---|---|
+| `https://域名/health` 返 `200` | 应用有三端 SPA 兜底路由，未知路径返回首页 HTML。`/health` 这个端点根本不存在 | 健康端点只有 `/api/health` 和 `/api/health/ready`，两者都应 `403` |
+| 在 ECS 上 curl 公网域名，`/api/health` 返 `200` 而非 `403` | 阿里云 EIP 内网回环把源 IP SNAT 成 VPC 内网地址，命中 `allow 172.16.0.0/12` | 暴露面检查必须从**真公网**发起（本地电脑、手机 4G），不要在集群内测 |
+| 看到 `200` 就以为接口泄漏 | 只看了状态码，没看返回什么 | 加 `-w '%{content_type}'` 确认真是 JSON 还是 HTML |
+
+这三条的共同教训：**验证命令的路径要逐字对照 nginx.conf 的 location 段**，不能凭印象写；
+"状态码对不对"和"返回的是不是那个接口"是两件事。
 
 ## 六、续期 SOP（3 个月一次，必做）
 
