@@ -4,6 +4,13 @@ function parseProduct(row) {
   const seckillLeft = Math.max(0, (row.seckill_stock || 0) - (row.seckill_sold || 0));
   const p = {
     ...row,
+    /*
+     * 类目字段给两个名字。
+     * 库里叫 category_id，前端频道页（data/channels.js）按 p.category 筛，
+     * 之前只有下划线版本 → 所有 filter 都拿到 undefined → 频道页一律"暂无商品"。
+     * 与其去改四五个 match 函数，不如在序列化这一层把别名补上。
+     */
+    category: row.category_id,
     originalPrice: row.original_price,
     ratingCount: row.rating_count,
     tags: safeJson(row.tags, []),

@@ -234,6 +234,18 @@ function syncHeader() {
     if (topRegister) topRegister.hidden = false;
     if (topLogout) topLogout.hidden = true;
   }
+  /*
+   * 「新人专享 188 元券包」这张卡原来写死 href="#/login"，
+   * 于是已登录的用户点它也会被送到登录页，看起来就是「明明登录了还让我登录」。
+   * 这里按登录态分流：已登录直接去领券中心，未登录先去登录、登录后回到领券中心。
+   */
+  const promo = document.getElementById('promoNewcomer');
+  if (promo) {
+    promo.setAttribute('href', auth.isLogin
+      ? '#/coupons'
+      : `#/login?redirect=${encodeURIComponent('#/coupons')}`);
+  }
+
   refreshCartBadge();
 }
 
