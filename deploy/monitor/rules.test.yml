@@ -1,0 +1,356 @@
+# 告警规则单元测试（promtool test rules）
+#
+# 为什么要有这个文件：
+# 告警规则本质上是代码——表达式写错、阈值写反、for 漏写，
+# 上线后的表现都是"该响的时候不响"，而这恰恰是最难被发现的失败方式。
+# 有了这个文件，改完 alerts.yml 跑一遍就知道有没有写坏。
+#
+# 运行（在 /opt/jiayu/deploy/monitor 下）：
+#   docker run --rm --entrypoint promtool \
+#     -v "$PWD/alerts.yml:/etc/prometheus/alerts.yml:ro" \
+#     -v "$PWD/rules.test.yml:/etc/prometheus/rules.test.yml:ro" \
+#     172.25.128.1:80/dockerhub/prom/prometheus:v2.54.0 \
+#     test rules /etc/prometheus/rules.test.yml
+#
+# 判读：每条用例输出 SUCCESS 或 FAILED。FAILED 会打印「期望 vs 实际」，照着对齐即可。
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ============================================================
+  # 用例 1：全绿基线 —— 一切正常时，13 条规则一条都不该响
+  # 这是最有价值的一条：能挡住"阈值写得太敏感"造成的告警风暴
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="172.25.133.216:9100",host="node1"}'
+        values: '1x25'
+      - series: 'node_cpu_seconds_total{mode="idle",instance="172.25.133.216:9100",host="node1"}'
+        values: '0+60x24'
+      - series: 'node_memory_MemTotal_bytes{instance="172.25.133.216:9100",host="node1"}'
+        values: '8000000000x25'
+      - series: 'node_memory_MemAvailable_bytes{instance="172.25.133.216:9100",host="node1"}'
+        values: '6000000000x25'
+      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="xfs",instance="172.25.133.216:9100",host="node1"}'
+        values: '100000000000x25'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="xfs",instance="172.25.133.216:9100",host="node1"}'
+        values: '50000000000x25'
+      - series: 'mysql_up{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+        values: '1x25'
+      - series: 'mysql_global_status_threads_connected{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+        values: '10x25'
+      - series: 'mysql_global_variables_max_connections{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+        values: '151x25'
+      - series: 'mysql_slave_status_seconds_behind_source{job="mysql-replica",instance="172.25.133.216:9104",host="node1"}'
+        values: '0x25'
+      - series: 'redis_up{job="redis",instance="172.25.133.216:9121",host="node1"}'
+        values: '1x25'
+      - series: 'redis_memory_max_bytes{job="redis",instance="172.25.133.216:9121",host="node1"}'
+        values: '1000000000x25'
+      - series: 'redis_memory_used_bytes{job="redis",instance="172.25.133.216:9121",host="node1"}'
+        values: '100000000x25'
+      - series: 'probe_success{job="blackbox-https",instance="https://jiayu.xiaojia.online/"}'
+        values: '1x25'
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://jiayu.xiaojia.online/"}'
+        values: '2000000000x25'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: InstanceDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HostHighCpu
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HostHighMemory
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HostDiskLow
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HostDiskWillFillIn4h
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: MySQLDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: MySQLTooManyConnections
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: MySQLReplicationLag
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: RedisDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: RedisMemoryHigh
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HTTPSProbeFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: TLSCertExpiringSoon
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: TLSCertExpiringCritical
+        exp_alerts: []
+
+  # ============================================================
+  # 用例 2：抓取失败 —— up == 0 持续 2 分钟后触发
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="172.25.133.217:9100",host="node2"}'
+        values: '0x10'
+    alert_rule_test:
+      # 3 分钟时还在 for 窗口内，不该触发
+      - eval_time: 1m
+        alertname: InstanceDown
+        exp_alerts: []
+      # 5 分钟时已超过 for: 2m，必须触发
+      - eval_time: 5m
+        alertname: InstanceDown
+        exp_alerts:
+          - exp_labels:
+              instance: 172.25.133.217:9100
+              job: node
+              host: node2
+              severity: critical
+            exp_annotations:
+              summary: '抓取失败：172.25.133.217:9100（node）'
+              description: 'Prometheus 连续 2 分钟抓不到该目标。可能是进程退出、端口不通，或安全组拦截。'
+              runbook_url: 'https://jiayu.xiaojia.online/#/help/troubleshooting'
+
+  # ============================================================
+  # 用例 3：CPU 打满 —— idle 每秒只涨 3 秒，等于 95% 使用率
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{mode="idle",instance="172.25.133.218:9100",host="node3"}'
+        values: '0+3x25'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HostHighCpu
+        exp_alerts:
+          - exp_labels:
+              instance: 172.25.133.218:9100
+              host: node3
+              severity: warning
+            exp_annotations:
+              summary: 'CPU 持续偏高：node3'
+              description: '5 分钟平均空闲率低于 15%，已持续 10 分钟。先看是不是有慢查询或异常进程。'
+
+  # ============================================================
+  # 用例 4：内存不足 —— 可用只剩 6.25%（5e8 / 8e9）
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'node_memory_MemTotal_bytes{instance="172.25.133.218:9100",host="node3"}'
+        values: '8000000000x15'
+      - series: 'node_memory_MemAvailable_bytes{instance="172.25.133.218:9100",host="node3"}'
+        values: '500000000x15'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: HostHighMemory
+        exp_alerts:
+          - exp_labels:
+              instance: 172.25.133.218:9100
+              host: node3
+              severity: warning
+            exp_annotations:
+              summary: '内存使用率 > 90%：node3'
+              description: '可用内存不足 10%，注意 OOM。容器有 mem_limit，超了会被杀掉。'
+
+  # ============================================================
+  # 用例 5：磁盘剩 10% —— 低于 15% 阈值
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="xfs",instance="172.25.133.218:9100",host="node3"}'
+        values: '100000000000x15'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="xfs",instance="172.25.133.218:9100",host="node3"}'
+        values: '10000000000x15'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: HostDiskLow
+        exp_alerts:
+          - exp_labels:
+              mountpoint: "/"
+              fstype: xfs
+              instance: 172.25.133.218:9100
+              host: node3
+              severity: critical
+            exp_annotations:
+              summary: '根分区剩余 < 15%：node3'
+              description: '磁盘满会让 MySQL/Redis 写失败、日志停写，属于必须立刻处理的一类。'
+
+  # ============================================================
+  # 用例 6：MySQL 宕机
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'mysql_up{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MySQLDown
+        exp_alerts:
+          - exp_labels:
+              job: mysql-primary
+              instance: 172.25.133.218:9104
+              host: node3
+              severity: critical
+            exp_annotations:
+              summary: 'MySQL 不可用：node3'
+              description: 'exporter 连不上 MySQL。主库挂掉会直接影响下单，从库挂掉会退化成直读主库。'
+
+  # ============================================================
+  # 用例 7：连接数 140/151 ≈ 92%，超过 80%
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'mysql_global_status_threads_connected{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+        values: '140x15'
+      - series: 'mysql_global_variables_max_connections{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+        values: '151x15'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: MySQLTooManyConnections
+        exp_alerts:
+          - exp_labels:
+              job: mysql-primary
+              instance: 172.25.133.218:9104
+              host: node3
+              severity: warning
+            exp_annotations:
+              summary: 'MySQL 连接数超过 80%：node3'
+              description: '连接池打满后新请求会排队超时。检查是否有连接泄漏（未 release）。'
+
+  # ============================================================
+  # 用例 8：从库延迟 120 秒
+  # 注意：表达式用了 max by (instance, host)，job 标签会被聚合掉
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'mysql_slave_status_seconds_behind_source{job="mysql-replica",instance="172.25.133.217:9104",host="node2"}'
+        values: '120x15'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: MySQLReplicationLag
+        exp_alerts:
+          - exp_labels:
+              instance: 172.25.133.217:9104
+              host: node2
+              severity: critical
+            exp_annotations:
+              summary: '主从延迟 > 60s：node2'
+              description: '复制延迟会导致「刚写的读不到」。应用的写后读已强制走主库，但列表类查询仍可能读到旧数据。'
+
+  # ============================================================
+  # 用例 9：Redis 宕机
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'redis_up{job="redis",instance="172.25.133.217:9121",host="node2"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RedisDown
+        exp_alerts:
+          - exp_labels:
+              job: redis
+              instance: 172.25.133.217:9121
+              host: node2
+              severity: critical
+            exp_annotations:
+              summary: 'Redis 不可用：node2'
+              description: '缓存不可用时应用会自动降级为直连数据库，但限流、验证码、扫码登录会失效。'
+
+  # ============================================================
+  # 用例 10：Redis 内存 90%
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'redis_memory_max_bytes{job="redis",instance="172.25.133.217:9121",host="node2"}'
+        values: '1000000000x18'
+      - series: 'redis_memory_used_bytes{job="redis",instance="172.25.133.217:9121",host="node2"}'
+        values: '900000000x18'
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: RedisMemoryHigh
+        exp_alerts:
+          - exp_labels:
+              job: redis
+              instance: 172.25.133.217:9121
+              host: node2
+              severity: warning
+            exp_annotations:
+              summary: 'Redis 内存超过 85%：node2'
+              description: 'maxmemory 打满后会按 allkeys-lru 淘汰，缓存命中率会掉，数据库压力上升。'
+
+  # ============================================================
+  # 用例 11：公网入口探测失败
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'probe_success{job="blackbox-https",instance="https://jiayu.xiaojia.online/"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HTTPSProbeFailed
+        exp_alerts:
+          - exp_labels:
+              job: blackbox-https
+              instance: https://jiayu.xiaojia.online/
+              severity: critical
+            exp_annotations:
+              summary: '公网入口探测失败：https://jiayu.xiaojia.online/'
+              description: '从 node3 打 https://jiayu.xiaojia.online 连续 3 分钟失败。检查 VIP 归属、nginx、证书、安全组。'
+
+  # ============================================================
+  # 用例 12：证书剩余 10 天 —— 命中 warning（7~14 天）
+  # 证书过期时间固定，time() 随评估推进，所以第 61 分钟时正好剩 10 天
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://jiayu.xiaojia.online/"}'
+        values: '867660x70'
+    alert_rule_test:
+      # 30 分钟时 for: 1h 还没满足
+      - eval_time: 30m
+        alertname: TLSCertExpiringSoon
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: TLSCertExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              job: blackbox-tls
+              instance: https://jiayu.xiaojia.online/
+              severity: warning
+            exp_annotations:
+              summary: 'HTTPS 证书 14 天内到期'
+              description: '剩余 10.0 天。续期流程见 docs/https.md。'
+
+  # ============================================================
+  # 用例 13：证书剩余 5 天 —— 只命中 critical，不该同时报 warning
+  # ============================================================
+  - interval: 1m
+    input_series:
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://jiayu.xiaojia.online/"}'
+        values: '435660x70'
+    alert_rule_test:
+      - eval_time: 61m
+        alertname: TLSCertExpiringCritical
+        exp_alerts:
+          - exp_labels:
+              job: blackbox-tls
+              instance: https://jiayu.xiaojia.online/
+              severity: critical
+            exp_annotations:
+              summary: 'HTTPS 证书 7 天内到期，立即续期'
+              description: '剩余 5.0 天。过期后全站不可访问。'
+      - eval_time: 61m
+        alertname: TLSCertExpiringSoon
+        exp_alerts: []
