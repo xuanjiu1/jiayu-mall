@@ -103,53 +103,57 @@ groups:
           description: '复制延迟会导致「刚写的读不到」。应用的写后读已强制走主库，但列表类查询仍可能读到旧数据。'
 
   # ---------------------------------------------------------------- Redis
-  - alert: RedisDown
-    expr: redis_up == 0
-    for: 1m
-    labels:
-      severity: critical
-    annotations:
-      summary: 'Redis 不可用：{{ $labels.host }}'
-      description: '缓存不可用时应用会自动降级为直连数据库，但限流、验证码、扫码登录会失效。'
+  - name: cache
+    rules:
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Redis 不可用：{{ $labels.host }}'
+          description: '缓存不可用时应用会自动降级为直连数据库，但限流、验证码、扫码登录会失效。'
 
-  - alert: RedisMemoryHigh
-    expr: >
-      redis_memory_max_bytes > 0
-      and redis_memory_used_bytes / redis_memory_max_bytes > 0.85
-    for: 10m
-    labels:
-      severity: warning
-    annotations:
-      summary: 'Redis 内存超过 85%：{{ $labels.host }}'
-      description: 'maxmemory 打满后会按 allkeys-lru 淘汰，缓存命中率会掉，数据库压力上升。'
+      - alert: RedisMemoryHigh
+        expr: >
+          redis_memory_max_bytes > 0
+          and redis_memory_used_bytes / redis_memory_max_bytes > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Redis 内存超过 85%：{{ $labels.host }}'
+          description: 'maxmemory 打满后会按 allkeys-lru 淘汰，缓存命中率会掉，数据库压力上升。'
 
   # ---------------------------------------------------------------- 入口可用性
-  - alert: HTTPSProbeFailed
-    expr: probe_success{job=~"blackbox-.*"} == 0
-    for: 3m
-    labels:
-      severity: critical
-    annotations:
-      summary: '公网入口探测失败：{{ $labels.instance }}'
-      description: '从 node3 打 https://jiayu.xiaojia.online 连续 3 分钟失败。检查 VIP 归属、nginx、证书、安全组。'
+  - name: entry
+    rules:
+      - alert: HTTPSProbeFailed
+        expr: probe_success{job=~"blackbox-.*"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: '公网入口探测失败：{{ $labels.instance }}'
+          description: '从 node3 打 https://jiayu.xiaojia.online 连续 3 分钟失败。检查 VIP 归属、nginx、证书、安全组。'
 
-  - alert: TLSCertExpiringSoon
-    expr: >
-      (probe_ssl_earliest_cert_expiry{job="blackbox-tls"} - time()) / 86400 < 14
-      and (probe_ssl_earliest_cert_expiry{job="blackbox-tls"} - time()) / 86400 >= 7
-    for: 1h
-    labels:
-      severity: warning
-    annotations:
-      summary: 'HTTPS 证书 14 天内到期'
-      description: '剩余 {{ printf "%.1f" $value }} 天。续期流程见 docs/https.md。'
+      - alert: TLSCertExpiringSoon
+        expr: >
+          (probe_ssl_earliest_cert_expiry{job="blackbox-tls"} - time()) / 86400 < 14
+          and (probe_ssl_earliest_cert_expiry{job="blackbox-tls"} - time()) / 86400 >= 7
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: 'HTTPS 证书 14 天内到期'
+          description: '剩余 {{ printf "%.1f" $value }} 天。续期流程见 docs/https.md。'
 
-  - alert: TLSCertExpiringCritical
-    expr: >
-      (probe_ssl_earliest_cert_expiry{job="blackbox-tls"} - time()) / 86400 < 7
-    for: 1h
-    labels:
-      severity: critical
-    annotations:
-      summary: 'HTTPS 证书 7 天内到期，立即续期'
-      description: '剩余 {{ printf "%.1f" $value }} 天。过期后全站不可访问。'
+      - alert: TLSCertExpiringCritical
+        expr: >
+          (probe_ssl_earliest_cert_expiry{job="blackbox-tls"} - time()) / 86400 < 7
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: 'HTTPS 证书 7 天内到期，立即续期'
+          description: '剩余 {{ printf "%.1f" $value }} 天。过期后全站不可访问。'
