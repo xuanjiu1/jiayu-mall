@@ -44,3 +44,8 @@ backups/
 
 # 本地预览用的桩服务与临时产物
 .local/
+
+# 监控栈的本地配置：含邮箱授权码、钉钉 token，绝不入库
+deploy/monitor/.env
+deploy/monitor/alertmanager.yml
+deploy/monitor/dingtalk.yml

@@ -1,0 +1,18 @@
+# prometheus-webhook-dingtalk 配置模板
+#
+# Alertmanager 只能发通用 JSON，钉钉机器人要的是 {msgtype:"markdown"} 结构，
+# 这个适配器负责翻译。没有它，钉钉会直接返回 400 并丢弃消息。
+#
+# 用法：cp dingtalk.example.yml dingtalk.yml，把 access_token 换成你机器人给的。
+# dingtalk.yml 已被 .gitignore 排除（含 token），不要提交。
+#
+# 机器人创建：钉钉群 → 群设置 → 机器人 → 添加 → 自定义 → 复制 Webhook。
+# 安全设置建议选「加签」（比「自定义关键词」更难被伪造），把 SEC 开头的密钥填到 secret。
+
+targets:
+  webhook1:
+    url: https://oapi.dingtalk.com/robot/send?access_token=<替换成你的 access_token>
+    # 机器人开了「加签」才需要这一行；用「自定义关键词」方式则删掉
+    # secret: SECxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+    message:
+      title: '佳屿商城监控'

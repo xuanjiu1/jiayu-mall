@@ -1,0 +1,18 @@
+# Grafana 数据源：文件即配置（provisioning）
+#
+# 为什么不用界面点：界面里配的数据源在容器重建后会丢，
+# 而且换台机器要重新配。写进文件 → 跟着 Git 走 → 重建后自动就位。
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    # 同一个 compose 网络，直接用服务名
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # 抓取间隔 15s，时间范围对齐能让图表更平滑
+      timeInterval: 15s

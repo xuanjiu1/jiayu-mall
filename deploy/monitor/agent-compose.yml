@@ -1,0 +1,60 @@
+# 佳屿商城 · 采集端（部署在 node1、node2）
+#
+# 只装"必须贴着被监控对象"的 exporter：
+#   node-exporter  看宿主 CPU/内存/磁盘
+#   mysqld-exporter 看本机 MySQL（两台都是从库，能读 SHOW REPLICA STATUS，用来做复制延迟告警）
+#   redis-exporter  看本机 Redis（Redis 用 host 网络跑，exporter 也走 host）
+#
+# Prometheus 在 node3，直接抓这几台的「内网 IP:端口」，所以这里没有聚合组件。
+#
+# 用法（node1、node2 各一次）：
+#   cp .env.example .env && vi .env        # 只需填 REGISTRY / PRIVATE_IP / 监控账号密码
+#   docker compose -f agent-compose.yml up -d
+
+name: jiayu-monitor-agent
+
+services:
+  node-exporter:
+    image: ${REGISTRY}/prom/node-exporter:v1.8.2
+    container_name: node-exporter
+    restart: always
+    network_mode: host
+    pid: host
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host
+      - --web.listen-address=${PRIVATE_IP:?请在 .env 设置本机内网 IP}:9100
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|etc|host|run)(/|$)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host:ro,rslave
+    mem_limit: 64m
+
+  mysqld-exporter:
+    image: ${REGISTRY}/prom/mysqld-exporter:v0.15.1
+    container_name: mysqld-exporter
+    restart: always
+    command:
+      - --mysqld.address=${PRIVATE_IP}:3306
+      - --mysqld.username=${MYSQL_EXPORTER_USER:-exporter}
+      - --web.listen-address=0.0.0.0:9104
+    environment:
+      MYSQLD_EXPORTER_PASSWORD: ${MYSQL_EXPORTER_PASSWORD:?请在 .env 设置监控账号密码}
+    ports:
+      - "${PRIVATE_IP}:9104:9104"
+    mem_limit: 64m
+
+  redis-exporter:
+    image: ${REGISTRY}/oliver006/redis_exporter:v1.62.0
+    container_name: redis-exporter
+    restart: always
+    # Redis 本身是 host 网络，exporter 也走 host，直接连 127.0.0.1 最省事
+    network_mode: host
+    command:
+      - --redis.addr=redis://127.0.0.1:6379
+      - --web.listen-address=${PRIVATE_IP}:9121
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 设置 Redis 密码}
+    mem_limit: 64m

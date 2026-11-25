@@ -1,0 +1,21 @@
+# blackbox_exporter 探测模块
+#
+# 只做一件事：从外部（node3）去看「用户能不能打开站点」，
+# 顺带把 TLS 证书到期时间抓回来（probe_ssl_earliest_cert_expiry）。
+#
+# 为什么不直接抓应用的 /metrics：那样只能证明「进程活着」，
+# 证明了「首页能打开、证书没过期、没有被 VIP/nginx 挡住」。
+
+modules:
+  http_2xx:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      follow_redirects: true
+      # 首页应当直接 200。若以后改成 301 跳转，这里要加上 301/302。
+      valid_status_codes: [200]
+      tls_config:
+        # 生产环境必须校验证书，否则证书过期也探测不出来
+        insecure_skip_verify: false

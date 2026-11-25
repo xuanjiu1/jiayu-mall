@@ -1,0 +1,75 @@
+# Alertmanager 配置模板
+#
+# 用法：cp alertmanager.example.yml alertmanager.yml，把 <...> 换成真值。
+# alertmanager.yml 已被 .gitignore 排除（里面有邮箱密码），不要提交。
+#
+# 分级策略：
+#   critical → 钉钉（@值班）+ 邮件     需要立刻处理
+#   warning  → 只进钉钉群              当天处理即可
+# 抑制：
+#   主机整体抓不到时，它上面的 MySQL/Redis 告警必然跟着响，一并抑制掉，避免一次故障刷十几条。
+
+global:
+  resolve_timeout: 5m
+  # ⚠️ 端口必须是 587（STARTTLS），不能写 465。
+  # Alertmanager 的邮件客户端只会「明文连上再升级 TLS」，不支持 465 那种「连上就是 TLS」，
+  # 写 465 会导致发信一直超时。163 的 465/994 是隐式 TLS，用不了。
+  # 若 587 被 163 拒绝（返回 5xx），说明该账号不支持 STARTTLS：
+  # 这时邮件通道就放弃，以钉钉为准，把 routes 里的 email 去掉即可。
+  smtp_smarthost: 'smtp.163.com:587'
+  smtp_from: '<你的邮箱@163.com>'
+  smtp_auth_username: '<你的邮箱@163.com>'
+  smtp_auth_password: '<163 授权码>'
+  smtp_require_tls: true
+
+route:
+  receiver: warning-ding
+  group_by: ['alertname', 'host']
+  group_wait: 30s          # 同一批告警等 30 秒再发，凑成一条消息
+  group_interval: 5m
+  repeat_interval: 4h      # 没恢复就 4 小时提醒一次，不至于刷屏
+  routes:
+    - matchers: ['severity="critical"']
+      receiver: critical-all
+      group_wait: 10s
+      repeat_interval: 1h
+    - matchers: ['severity="warning"']
+      receiver: warning-ding
+
+receivers:
+  # critical：钉钉 + 邮件双通道，任一通道可用就能叫醒人
+  - name: critical-all
+    webhook_configs:
+      - url: 'http://dingtalk:8060/dingtalk/webhook1/send'
+        send_resolved: true
+    email_configs:
+      - to: '<收件邮箱@163.com>'
+        send_resolved: true
+        headers:
+          Subject: '[P1][佳屿] {{ .GroupLabels.alertname }}'
+        html: |
+          <b>{{ .Status | toUpper }}</b> · {{ .Alerts | len }} 条告警<br>
+          {{ range .Alerts }}
+            <p>
+              <b>{{ .Labels.alertname }}</b>（{{ .Labels.severity }}）<br>
+              {{ .Annotations.summary }}<br>
+              {{ .Annotations.description }}<br>
+              实例：{{ .Labels.instance }}　开始：{{ .StartsAt }}
+            </p>
+          {{ end }}
+
+  # warning：只发钉钉
+  - name: warning-ding
+    webhook_configs:
+      - url: 'http://dingtalk:8060/dingtalk/webhook1/send'
+        send_resolved: true
+
+inhibit_rules:
+  # 主机抓不到了，就别再报它上面的 MySQL / Redis / 磁盘
+  - source_matchers: ['alertname="InstanceDown"']
+    target_matchers: ['severity=~"critical|warning"']
+    equal: ['host']
+
+  # 证书快过期时，别同时报两次（critical 覆盖 warning）
+  - source_matchers: ['alertname="TLSCertExpiringCritical"']
+    target_matchers: ['alertname="TLSCertExpiringSoon"']

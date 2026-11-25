@@ -1,0 +1,151 @@
+# 佳屿商城 · 监控栈（部署在 node3）
+#
+# 组件分工：
+#   prometheus   抓取 + 存储 + 规则评估
+#   alertmanager 告警去重/分组/抑制，分发给钉钉和邮件
+#   grafana      看板（只绑 127.0.0.1，走 SSH 隧道访问）
+#   dingtalk     Alertmanager → 钉钉的协议适配器（钉钉要求 markdown 格式，AM 原生 webhook 发不了）
+#   node-exporter   本机 CPU/内存/磁盘/网络
+#   mysqld-exporter 本机 MySQL（node3 是主库）
+#   blackbox-exporter 从外部探测 HTTPS 可用性与证书到期
+#
+# 端口约定（全部只在内网或回环上，安全组不要对公网放行 9090/9093/9100/9104/9115）：
+#   9090 Prometheus   → 127.0.0.1
+#   9093 Alertmanager → 127.0.0.1
+#   3001 Grafana      → 127.0.0.1
+#   9100 node / 9104 mysqld / 9115 blackbox → 内网 IP
+#
+# 用法：
+#   cp .env.example .env && vi .env
+#   cp alertmanager.example.yml alertmanager.yml && vi alertmanager.yml
+#   cp dingtalk.example.yml dingtalk.yml && vi dingtalk.yml
+#   docker compose up -d
+
+name: jiayu-monitor
+
+services:
+  prometheus:
+    image: ${REGISTRY}/prom/prometheus:v2.54.0
+    container_name: prometheus
+    restart: always
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROM_RETENTION:-15d}
+      # 单条 series 上限：防止某个标签写歪把内存吃光
+      - --storage.tsdb.retention.size=${PROM_MAX_SIZE:-2GB}
+      - --web.listen-address=0.0.0.0:9090
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - /data/monitor/prometheus:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+  alertmanager:
+    image: ${REGISTRY}/prom/alertmanager:v0.27.0
+    container_name: alertmanager
+    restart: always
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=0.0.0.0:9093
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - /data/monitor/alertmanager:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "2" }
+
+  # Alertmanager 的 webhook 是通用 JSON，钉钉要的是 {msgtype:"markdown"}，
+  # 中间必须有一个翻译层，否则钉钉直接回 400。
+  dingtalk:
+    image: ${REGISTRY}/timonwong/prometheus-webhook-dingtalk:v2.1.0
+    container_name: dingtalk-webhook
+    restart: always
+    command:
+      - --config.file=/etc/prometheus-webhook-dingtalk/config.yml
+      - --web.listen-address=0.0.0.0:8060
+    volumes:
+      - ./dingtalk.yml:/etc/prometheus-webhook-dingtalk/config.yml:ro
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "2" }
+
+  grafana:
+    image: ${REGISTRY}/grafana/grafana:11.2.0
+    container_name: grafana
+    restart: always
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?请在 .env 设置 GRAFANA_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # 走 SSH 隧道时用 localhost 访问，改这个值会让重定向失效
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://127.0.0.1:3001}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      TZ: Asia/Shanghai
+    volumes:
+      - /data/monitor/grafana:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    mem_limit: 384m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "2" }
+
+  # node_exporter 必须能看到宿主的 /proc、/sys，所以用 host 网络 + 只读挂载根目录
+  node-exporter:
+    image: ${REGISTRY}/prom/node-exporter:v1.8.2
+    container_name: node-exporter
+    restart: always
+    network_mode: host
+    pid: host
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host
+      - --web.listen-address=${PRIVATE_IP:?请在 .env 设置本机内网 IP}:9100
+      # 容器 overlay 与 proc 之类的虚拟文件系统没有容量意义，排掉免得误报"磁盘将满"
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|etc|host|run)(/|$)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host:ro,rslave
+    mem_limit: 64m
+
+  mysqld-exporter:
+    image: ${REGISTRY}/prom/mysqld-exporter:v0.15.1
+    container_name: mysqld-exporter
+    restart: always
+    command:
+      - --mysqld.address=${PRIVATE_IP}:3306
+      - --mysqld.username=${MYSQL_EXPORTER_USER:-exporter}
+      - --web.listen-address=0.0.0.0:9104
+    environment:
+      MYSQLD_EXPORTER_PASSWORD: ${MYSQL_EXPORTER_PASSWORD:?请在 .env 设置监控账号密码}
+    ports:
+      - "${PRIVATE_IP}:9104:9104"
+    mem_limit: 64m
+
+  blackbox-exporter:
+    image: ${REGISTRY}/prom/blackbox-exporter:v0.25.0
+    container_name: blackbox-exporter
+    restart: always
+    command:
+      - --config.file=/etc/blackbox/blackbox.yml
+      - --web.listen-address=0.0.0.0:9115
+    volumes:
+      - ./blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    ports:
+      - "${PRIVATE_IP}:9115:9115"
+    mem_limit: 64m
