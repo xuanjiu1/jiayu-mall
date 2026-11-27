@@ -104,9 +104,9 @@ docker exec <容器> <查询实际参数的客户命令>          # 参数是不
 
 ```bash
 # 测目标端口
-timeout 2 bash -c "cat < /dev/null > /dev/tcp/172.25.133.217/3306" && echo 通 || echo 不通
+timeout 2 bash -c "cat < /dev/null > /dev/tcp/10.0.0.12/3306" && echo 通 || echo 不通
 # 测一个肯定没服务的端口
-timeout 2 bash -c "cat < /dev/null > /dev/tcp/172.25.133.217/9999" && echo 通 || echo 不通
+timeout 2 bash -c "cat < /dev/null > /dev/tcp/10.0.0.12/9999" && echo 通 || echo 不通
 ```
 
 - 前者通、后者 `refused` → **整段内网是全通的**（安全组没逐端口限制）
@@ -136,7 +136,7 @@ docker exec mysql mysql -h<主库IP> -urepl -p'<密码>' -e "SELECT 'ok'"
 | 结果 | 原因 | 修 |
 |---|---|---|
 | 卡住 / `Can't connect` | 网络不通（安全组、地址错） | 见第 4 条 |
-| `Access denied for user 'repl'@'172.25.133.217'` | 复制账号的来源网段不对 | `RENAME USER 'repl'@'旧' TO 'repl'@'新'` |
+| `Access denied for user 'repl'@'10.0.0.12'` | 复制账号的来源网段不对 | `RENAME USER 'repl'@'旧' TO 'repl'@'新'` |
 | `Authentication requires secure connection` | 8.4 默认 `caching_sha2_password`，非 SSL 要公钥 | 连接参数加 `GET_SOURCE_PUBLIC_KEY=1` |
 | `ok` | 网络和账号都对，问题在复制通道 | 改通道，见下 |
 
@@ -238,12 +238,12 @@ SET PERSIST super_read_only = OFF;
 只写 `SET GLOBAL` 的话，当下能写，但容器/机器一重启又变回只读，表现为「应用突然全站写失败」，
 而且很难联想到这里。`deploy/mysql/README.md` 第九节（人工提主）已按 PERSIST 修正。
 
-### 9. `Access denied for user 'repl'@'172.25.133.217'`〔已踩〕
+### 9. `Access denied for user 'repl'@'10.0.0.12'`〔已踩〕
 
-账号的 host 限定写成了错的网段（`172.253.133.%`，对上真实来源 `172.25.133.217` 匹配不上）。
+账号的 host 限定写成了错的网段（`10.0.0.%`，对上真实来源 `10.0.0.12` 匹配不上）。
 
 ```sql
-RENAME USER 'repl'@'172.253.133.%' TO 'repl'@'172.25.133.%';
+RENAME USER 'repl'@'10.0.0.%' TO 'repl'@'10.0.0.%';
 -- 权限跟着走，不用重新 GRANT
 ```
 
@@ -503,7 +503,7 @@ A negative weight will be subtracted from the initial priority in case of failur
 docker stop jiayu-nginx-1            # 在持有 VIP 的那台
 journalctl -u keepalived -n 20 --no-pager | grep -iE 'FAULT|MASTER'
 #   本机：Entering FAULT STATE   备机：Entering MASTER STATE（6~10 秒内）
-ip -br a | grep 172.25.133.100         # 备机上出现
+ip -br a | grep 10.0.0.100         # 备机上出现
 ```
 
 **记**：`nopreempt`（不回切）和「靠降权让位」不能同时用。要么允许抢占（删 `nopreempt`，

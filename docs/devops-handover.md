@@ -73,7 +73,7 @@ docker compose config > /dev/null   # 编排语法有效
 |---|---|---|
 | 1 | `node:22-alpine` 是浮动 tag，构建不可复现 | **待改**：固定到 `node:22.23.5-alpine` 或 digest |
 | 2 | `npm ci` 未跳过生命周期脚本，分层构建会失败 | 已修：`--ignore-scripts` |
-| 3 | MySQL 容器端口发布到 `0.0.0.0`，靠安全组兜底 | **待改**：`-p 172.25.133.x:3306:3306` |
+| 3 | MySQL 容器端口发布到 `0.0.0.0`，靠安全组兜底 | **待改**：`-p 10.0.0.x:3306:3306` |
 | 4 | 两台各自 `docker compose build`，无法保证镜像字节一致 | **待改**：CI 单点构建 + 推 registry + 各节点 pull |
 | 5 | 编排里同时存在「自带 MySQL」和「外部 MySQL」两套定义，易误启动 | 已缓解：`--no-deps` + 文档说明；彻底解需拆 dev 层 |
 
@@ -100,7 +100,7 @@ docker compose config > /dev/null   # 编排语法有效
 | 工作项 | 具体内容 | 验收标准 |
 |---|---|---|
 | 配额申请 | HaVip 权益配额（`vpc_privilege_allow_buy_havip_instance`） | 配额中心「生效值 = 1」 |
-| 网络 | VPC `172.16.0.0/12`，交换机 `172.25.128.0/20` | 三台 ECS 同 VPC、同交换机、同可用区 |
+| 网络 | VPC `172.16.0.0/12`，交换机 `10.0.0.0/16` | 三台 ECS 同 VPC、同交换机、同可用区 |
 | 计算 | 3 × 2C4G（经济型 e，**不要 t6**） | 4G 内存余量 ≥ 3 倍 |
 | 存储 | 系统盘 40G ESSD | 镜像 + 数据 + 备份 ≤ 30% |
 | 安全组 | 22 限运维 IP；80 全开；3306/6379/26379/7001-7006 仅内网 | 公网 telnet 3306 不通 |
@@ -111,10 +111,10 @@ docker compose config > /dev/null   # 编排语法有效
 
 | 角色 | 内网 IP | 公网 IP | 跑什么 |
 |---|---|---|---|
-| mall-node1 | `172.25.133.216` | 8.217.64.197 | app + nginx + MySQL 从 + Redis 主 |
-| mall-node2 | `172.25.133.217` | 47.238.223.197 | app + nginx + MySQL 从 + Redis 从 |
-| mall-node3 | `172.25.133.218` | 47.238.222.6 | MySQL 主 + Redis 从 |
-| HaVip | `172.25.133.100` | EIP `47.242.20.6` | 对外唯一入口 |
+| mall-node1 | `10.0.0.11` | <node1-eip> | app + nginx + MySQL 从 + Redis 主 |
+| mall-node2 | `10.0.0.12` | <node2-eip> | app + nginx + MySQL 从 + Redis 从 |
+| mall-node3 | `10.0.0.13` | 47.238.222.6 | MySQL 主 + Redis 从 |
+| HaVip | `10.0.0.100` | EIP `<node1-eip>` | 对外唯一入口 |
 
 ---
 
@@ -126,7 +126,7 @@ docker compose config > /dev/null   # 编排语法有效
 |---|---|---|
 | 起主库 | `docker run -v /opt/jiayu/deploy/mysql/source.cnf:/etc/mysql/conf.d/zz-ha.cnf:ro` | `server_id=13`、`gtid_mode=ON` |
 | 起从库 | 同上换 `replica.cnf`，node2 额外 `--server-id=12` | `server_id=11/12`、`read_only=ON` |
-| 建账号 | `jiayu`（读写）/`jiayu_ro`（只读）/`repl`（复制，限 `172.25.133.%`） | `SELECT user,host FROM mysql.user` 三行 |
+| 建账号 | `jiayu`（读写）/`jiayu_ro`（只读）/`repl`（复制，限 `10.0.0.%`） | `SELECT user,host FROM mysql.user` 三行 |
 | 导数据 | 开发给 dump，运维 `docker exec -i mysql mysql < base.sql` | 商品 40 / 订单 55 / 用户 44 |
 | 开复制 | `CHANGE REPLICATION SOURCE TO ... SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1` | `IO=Yes` `SQL=Yes` `Behind=0` `Last_Error 空` |
 | 只读加固 | 初始化后 `SET PERSIST super_read_only=ON`（不能写进 cnf，否则初始化失败） | `super_read_only=ON` |
@@ -158,8 +158,8 @@ cd /opt/jiayu && git pull --ff-only && git log -1 --oneline
 
 # ② 配置就位（两台只有一行不同）
 grep -E 'MYSQL_HOST|MYSQL_READ_HOSTS|PRIVATE_IP' .env
-#   node1: MYSQL_READ_HOSTS=172.25.133.216:3306 / PRIVATE_IP=172.25.133.216
-#   node2: MYSQL_READ_HOSTS=172.25.133.217:3306 / PRIVATE_IP=172.25.133.217
+#   node1: MYSQL_READ_HOSTS=10.0.0.11:3306 / PRIVATE_IP=10.0.0.11
+#   node2: MYSQL_READ_HOSTS=10.0.0.12:3306 / PRIVATE_IP=10.0.0.12
 
 # ③ 密钥一致（不一致会导致换机登录失效）
 grep MALL_SECRET .env | md5sum      # 两台输出必须相同
@@ -218,11 +218,11 @@ docker compose -f ... down        # 只删容器，/data 与 volume 不动
 
 | 工作项 | 内容 | 验收 |
 |---|---|---|
-| HaVip | 手动指定 `172.25.133.100`，绑 **两台** ECS | 详情页显示 2/10 |
-| EIP | 按流量计费，绑到 **HaVip**（不是 ECS） | `curl http://47.242.20.6/` = 200 |
+| HaVip | 手动指定 `10.0.0.100`，绑 **两台** ECS | 详情页显示 2/10 |
+| EIP | 按流量计费，绑到 **HaVip**（不是 ECS） | `curl http://<node1-eip>/` = 200 |
 | keepalived | 两台 `state BACKUP`，priority 110/100，`nopreempt`，**vrrp_script 不写 weight** | 只有一台持有 VIP |
 | 健康检查 | `chk_mall.sh` 判 200/301/302/503 为健康 | 手动执行退出码 0 |
-| DNS | `shop` A → `47.242.20.6`，TTL 600 | `nslookup` 返回该 IP |
+| DNS | `shop` A → `<node1-eip>`，TTL 600 | `nslookup` 返回该 IP |
 | 切换演练 | 停 nginx / 停 keepalived 两种 | 见下表 |
 
 ### 实测数据（2026-11-21）
@@ -337,7 +337,7 @@ docker compose -f ... down        # 只删容器，/data 与 volume 不动
 curl -s http://127.0.0.1/api/health/ready
 docker exec sentinel redis-cli -p 26379 -a '<pwd>' sentinel master mall-master
 docker exec mysql mysql -uroot -p'<pwd>' -e "SHOW REPLICA STATUS\G" | grep -E 'Running|Behind'
-ip -br a | grep 172.25.133.100
+ip -br a | grep 10.0.0.100
 
 # 日志
 docker logs jiayu-app-1 --tail 50

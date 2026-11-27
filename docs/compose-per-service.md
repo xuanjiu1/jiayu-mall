@@ -51,9 +51,9 @@ volumes:
 
 | 机器 | `ROLE` | `SERVER_ID` | `PRIVATE_IP` |
 |---|---|---|---|
-| node3 | `source` | 13 | 172.25.133.218 |
-| node1 | `replica` | 11 | 172.25.133.216 |
-| node2 | `replica` | 12 | 172.25.133.217 |
+| node3 | `source` | 13 | 10.0.0.13 |
+| node1 | `replica` | 11 | 10.0.0.11 |
+| node2 | `replica` | 12 | 10.0.0.12 |
 
 `${VAR:?...}` 的写法表示「没填就报错退出」，比默认值更安全——不会出现忘填一项却悄悄用了 `127.0.0.1` 的情况。
 
@@ -146,7 +146,7 @@ docker exec -e REDISCLI_AUTH='***' sentinel redis-cli -p 26379 \
 |---|---|---|
 | `command` 是整体替换 | 覆盖层加了 `--replicaof`，`--port` 丢了 | 覆盖时把基础命令完整重写 |
 | `${VAR}` 在容器内不展开 | healthcheck 里写 `$MYSQL_ROOT_PASSWORD` 永远为空 | compose 里要写 `$$` 转义 |
-| `PRIMARY_IP` 带端口 | `--replicaof 172.25.133.216:6379 6379` 语法错 | 只填 IP，端口单独一个参数 |
+| `PRIMARY_IP` 带端口 | `--replicaof 10.0.0.11:6379 6379` 语法错 | 只填 IP，端口单独一个参数 |
 | 哨兵配置指向仓库目录 | `git status` 一直有改动，切换后仓库被改写 | 模板挂 `/cfg` 只读，运行态挂 `/data/...` |
 | 用 `redis-server --sentinel` 启动哨兵 | `Permission denied` 反复重启 | 用 `redis-sentinel`（不降权） |
 | 数据目录有旧数据 | 改 `.env` 密码不生效 | 环境变量只在首次初始化时使用 |
@@ -176,8 +176,8 @@ upstream mall_app {
 
 ```nginx
 upstream mall_app {
-    server 172.25.133.216:3000;   # 双机版：内网 IP，不需要解析
-    server 172.25.133.217:3000;
+    server 10.0.0.11:3000;   # 双机版：内网 IP，不需要解析
+    server 10.0.0.12:3000;
 }
 ```
 

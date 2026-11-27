@@ -30,8 +30,8 @@ services:
 
     environment:
       # ---------- 数据库：写走台 3 主库，读走本机从库 ----------
-      MYSQL_HOST: 172.25.133.218
-      MYSQL_READ_HOSTS: ${MYSQL_READ_HOSTS:?请在 .env 里设置本机从库地址，如 172.25.133.216:3306}
+      MYSQL_HOST: 10.0.0.13
+      MYSQL_READ_HOSTS: ${MYSQL_READ_HOSTS:?请在 .env 里设置本机从库地址，如 10.0.0.11:3306}
       MYSQL_READ_USER: jiayu_ro
       MYSQL_READ_PASSWORD: ${MYSQL_READ_PASSWORD:?请在 .env 里设置只读账号密码}
       MYSQL_READ_POOL: 10
@@ -41,7 +41,7 @@ services:
       CACHE_DRIVER: redis
       # 哨兵模式下 REDIS_URL 不生效，显式置空，避免有人以为连的是单机
       REDIS_URL: ""
-      REDIS_SENTINELS: 172.25.133.216:26379,172.25.133.217:26379,172.25.133.218:26379
+      REDIS_SENTINELS: 10.0.0.11:26379,10.0.0.12:26379,10.0.0.13:26379
       REDIS_SENTINEL_NAME: mall-master
       REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 里设置数据节点密码}
       REDIS_SENTINEL_PASSWORD: ${REDIS_PASSWORD}
@@ -50,8 +50,8 @@ services:
       # ---------- 上传文件的读取兜底 ----------
       # 两台机器的上传目录各自独立（/data/uploads），互不同步。
       # 本机找不到某个文件时，向对端要一次，避免「上传落在 A、图片请求轮到 B」的 404。
-      #   node1 → http://172.25.133.217:3000
-      #   node2 → http://172.25.133.216:3000
+      #   node1 → http://10.0.0.12:3000
+      #   node2 → http://10.0.0.11:3000
       # 留空 = 关闭兜底（单机形态本来就无需此项）
       UPLOADS_PEER: ${UPLOADS_PEER:-}
 

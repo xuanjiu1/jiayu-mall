@@ -13,7 +13,7 @@ Prometheus + Alertmanager + Grafana + exporter，**不改一行业务代码**。
                     │  node-exporter(9100) / mysqld-exporter(9104) / blackbox(9115)│
                     └──────────────┬──────────────────────────┬───────────────────┘
                                    │ 抓取                     │ 探测
-                     ┌─────────────┴────────────┐    https://jiayu.xiaojia.online
+                     ┌─────────────┴────────────┐    https://example.com
                      │ node1 (.216)  node2 (.217)│
                      │ node-exporter  9100       │
                      │ mysqld-exporter（从库）9104│
@@ -33,8 +33,8 @@ cd /opt/jiayu/deploy/mysql
 PW=$(grep -m1 '^MYSQL_ROOT_PASSWORD=' .env | cut -d= -f2-)
 
 docker exec -i mysql mysql -uroot -p"$PW" jiayu <<'SQL'
-CREATE USER IF NOT EXISTS 'exporter'@'172.25.133.%' IDENTIFIED BY '换成强密码';
-GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO 'exporter'@'172.25.133.%';
+CREATE USER IF NOT EXISTS 'exporter'@'10.0.0.%' IDENTIFIED BY '换成强密码';
+GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO 'exporter'@'10.0.0.%';
 FLUSH PRIVILEGES;
 SQL
 ```
@@ -71,12 +71,12 @@ ls -l alertmanager.yml dingtalk.yml
 docker run --rm --entrypoint promtool \
   -v "$PWD/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
   -v "$PWD/alerts.yml:/etc/prometheus/alerts.yml:ro" \
-  172.25.128.1:80/dockerhub/prom/prometheus:v2.54.0 \
+  docker.io/prom/prometheus:v2.54.0 \
   check config /etc/prometheus/prometheus.yml
 
 docker run --rm --entrypoint amtool \
   -v "$PWD/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
-  172.25.128.1:80/dockerhub/prom/alertmanager:v0.27.0 \
+  docker.io/prom/alertmanager:v0.27.0 \
   check-config /etc/alertmanager/alertmanager.yml
 
 # 6) 启动
@@ -132,7 +132,7 @@ docker compose -f agent-compose.yml ps
 
 ```bash
 # 本地终端执行，保持窗口不关
-ssh -L 3001:127.0.0.1:3001 root@8.217.64.197
+ssh -L 3001:127.0.0.1:3001 root@<node1-eip>
 
 # 然后浏览器打开
 http://127.0.0.1:3001     # admin / .env 里的 GRAFANA_PASSWORD
@@ -150,12 +150,12 @@ http://127.0.0.1:3001     # admin / .env 里的 GRAFANA_PASSWORD
 
 ```bash
 # ① 各个 exporter 能否单独取到数据
-curl -s http://172.25.133.218:9100/metrics | head -3
-curl -s http://172.25.133.218:9104/metrics | grep -c mysql_up
-curl -s http://172.25.133.217:9121/metrics | grep -c redis_up
+curl -s http://10.0.0.13:9100/metrics | head -3
+curl -s http://10.0.0.13:9104/metrics | grep -c mysql_up
+curl -s http://10.0.0.12:9121/metrics | grep -c redis_up
 
 # ② Prometheus 里所有 target 是否 UP（SSH 隧道后用浏览器看更直观）
-ssh -L 9090:127.0.0.1:9090 root@8.217.64.197
+ssh -L 9090:127.0.0.1:9090 root@<node1-eip>
 #   http://127.0.0.1:9090/targets     全部应显示 UP
 
 # ③ 告警规则是否加载
@@ -178,7 +178,7 @@ docker exec alertmanager amtool alert add test-warn severity=warning host=node1 
 docker run --rm --entrypoint promtool \
   -v "$PWD/alerts.yml:/etc/prometheus/alerts.yml:ro" \
   -v "$PWD/rules.test.yml:/etc/prometheus/rules.test.yml:ro" \
-  172.25.128.1:80/dockerhub/prom/prometheus:v2.54.0 \
+  docker.io/prom/prometheus:v2.54.0 \
   test rules /etc/prometheus/rules.test.yml
 #   → SUCCESS
 ```
@@ -210,3 +210,6 @@ docker run --rm --entrypoint promtool \
 | nginx `stub_status` | 运维 | 能补上入口层的连接数/请求数，需改 `deploy/nginx.conf` 并重启入口 |
 | 日志集中（Loki）、链路（Tempo） | 运维 | 阶段三 |
 | 双 Prometheus + 远程写 | 运维 | 单站演示不需要，做了也讲不出收益 |
+| **邮件告警通道**（`critical` 同时发 163 邮箱） | 运维 | **当前未接**。原因：Alertmanager 只支持 587 STARTTLS，不支持 465 隐式 TLS。加之前先验证 `curl -s -v --max-time 6 telnet://smtp.163.com:587` 能出 `220` 横幅；不通就放弃邮件（或用 QQ 邮箱的 587）。配置见 `alertmanager.example.yml` 的 `email_configs`，注意改完要 `chown 65534 + chmod 640` 再 `--force-recreate` |
+| 监控面板对外访问（子域名 + Basic Auth） | 运维 | 现在只能 SSH 隧道。生产做法是入口 nginx 加 `monitor` 子域名 + `auth_basic`，`proxy_pass` 直连 node3 的 3001（不能走 `mall_app` upstream） |
+| 规则单测挂进 CI | 运维 | `rules.test.yml` 已就绪，在 `scripts/check-deploy.js` 里调一次 `promtool test rules` 即可拦住写坏的规则 |

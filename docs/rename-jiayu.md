@@ -67,9 +67,9 @@ git clone <仓库地址> jiayu          # 目录必须是 jiayu，docker compose
 # ② 数据库（新建库与新账号，不动旧库）
 docker exec -i mysql mysql -uroot -p'***' <<'SQL'
 CREATE DATABASE IF NOT EXISTS jiayu DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE USER IF NOT EXISTS 'jiayu'@'%'    IDENTIFIED BY 'Jy_App#2026';
+CREATE USER IF NOT EXISTS 'jiayu'@'%'    IDENTIFIED BY 'CHANGE_ME_APP';
 GRANT ALL PRIVILEGES ON jiayu.* TO 'jiayu'@'%';
-CREATE USER IF NOT EXISTS 'jiayu_ro'@'%' IDENTIFIED BY 'Jy_Ro#2026';
+CREATE USER IF NOT EXISTS 'jiayu_ro'@'%' IDENTIFIED BY 'CHANGE_ME_RO';
 GRANT SELECT ON jiayu.* TO 'jiayu_ro'@'%';
 FLUSH PRIVILEGES;
 SQL

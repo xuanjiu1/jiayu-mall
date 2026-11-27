@@ -9,7 +9,7 @@
 #   docker run --rm --entrypoint promtool \
 #     -v "$PWD/alerts.yml:/etc/prometheus/alerts.yml:ro" \
 #     -v "$PWD/rules.test.yml:/etc/prometheus/rules.test.yml:ro" \
-#     172.25.128.1:80/dockerhub/prom/prometheus:v2.54.0 \
+#     docker.io/prom/prometheus:v2.54.0 \
 #     test rules /etc/prometheus/rules.test.yml
 #
 # 判读：每条用例输出 SUCCESS 或 FAILED。FAILED 会打印「期望 vs 实际」，照着对齐即可。
@@ -26,35 +26,35 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'up{job="node",instance="172.25.133.216:9100",host="node1"}'
+      - series: 'up{job="node",instance="10.0.0.11:9100",host="node1"}'
         values: '1x25'
-      - series: 'node_cpu_seconds_total{mode="idle",instance="172.25.133.216:9100",host="node1"}'
+      - series: 'node_cpu_seconds_total{mode="idle",instance="10.0.0.11:9100",host="node1"}'
         values: '0+60x24'
-      - series: 'node_memory_MemTotal_bytes{instance="172.25.133.216:9100",host="node1"}'
+      - series: 'node_memory_MemTotal_bytes{instance="10.0.0.11:9100",host="node1"}'
         values: '8000000000x25'
-      - series: 'node_memory_MemAvailable_bytes{instance="172.25.133.216:9100",host="node1"}'
+      - series: 'node_memory_MemAvailable_bytes{instance="10.0.0.11:9100",host="node1"}'
         values: '6000000000x25'
-      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="xfs",instance="172.25.133.216:9100",host="node1"}'
+      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="xfs",instance="10.0.0.11:9100",host="node1"}'
         values: '100000000000x25'
-      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="xfs",instance="172.25.133.216:9100",host="node1"}'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="xfs",instance="10.0.0.11:9100",host="node1"}'
         values: '50000000000x25'
-      - series: 'mysql_up{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+      - series: 'mysql_up{job="mysql-primary",instance="10.0.0.13:9104",host="node3"}'
         values: '1x25'
-      - series: 'mysql_global_status_threads_connected{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+      - series: 'mysql_global_status_threads_connected{job="mysql-primary",instance="10.0.0.13:9104",host="node3"}'
         values: '10x25'
-      - series: 'mysql_global_variables_max_connections{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+      - series: 'mysql_global_variables_max_connections{job="mysql-primary",instance="10.0.0.13:9104",host="node3"}'
         values: '151x25'
-      - series: 'mysql_slave_status_seconds_behind_source{job="mysql-replica",instance="172.25.133.216:9104",host="node1"}'
+      - series: 'mysql_slave_status_seconds_behind_source{job="mysql-replica",instance="10.0.0.11:9104",host="node1"}'
         values: '0x25'
-      - series: 'redis_up{job="redis",instance="172.25.133.216:9121",host="node1"}'
+      - series: 'redis_up{job="redis",instance="10.0.0.11:9121",host="node1"}'
         values: '1x25'
-      - series: 'redis_memory_max_bytes{job="redis",instance="172.25.133.216:9121",host="node1"}'
+      - series: 'redis_memory_max_bytes{job="redis",instance="10.0.0.11:9121",host="node1"}'
         values: '1000000000x25'
-      - series: 'redis_memory_used_bytes{job="redis",instance="172.25.133.216:9121",host="node1"}'
+      - series: 'redis_memory_used_bytes{job="redis",instance="10.0.0.11:9121",host="node1"}'
         values: '100000000x25'
-      - series: 'probe_success{job="blackbox-https",instance="https://jiayu.xiaojia.online/"}'
+      - series: 'probe_success{job="blackbox-https",instance="https://example.com/"}'
         values: '1x25'
-      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://jiayu.xiaojia.online/"}'
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://example.com/"}'
         values: '2000000000x25'
     alert_rule_test:
       - eval_time: 20m
@@ -102,7 +102,7 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'up{job="node",instance="172.25.133.217:9100",host="node2"}'
+      - series: 'up{job="node",instance="10.0.0.12:9100",host="node2"}'
         values: '0x10'
     alert_rule_test:
       # 3 分钟时还在 for 窗口内，不该触发
@@ -114,28 +114,28 @@ tests:
         alertname: InstanceDown
         exp_alerts:
           - exp_labels:
-              instance: 172.25.133.217:9100
+              instance: 10.0.0.12:9100
               job: node
               host: node2
               severity: critical
             exp_annotations:
-              summary: '抓取失败：172.25.133.217:9100（node）'
+              summary: '抓取失败：10.0.0.12:9100（node）'
               description: 'Prometheus 连续 2 分钟抓不到该目标。可能是进程退出、端口不通，或安全组拦截。'
-              runbook_url: 'https://jiayu.xiaojia.online/#/help/troubleshooting'
+              runbook_url: 'https://example.com/#/help/troubleshooting'
 
   # ============================================================
   # 用例 3：CPU 打满 —— idle 每秒只涨 3 秒，等于 95% 使用率
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'node_cpu_seconds_total{mode="idle",instance="172.25.133.218:9100",host="node3"}'
+      - series: 'node_cpu_seconds_total{mode="idle",instance="10.0.0.13:9100",host="node3"}'
         values: '0+3x25'
     alert_rule_test:
       - eval_time: 15m
         alertname: HostHighCpu
         exp_alerts:
           - exp_labels:
-              instance: 172.25.133.218:9100
+              instance: 10.0.0.13:9100
               host: node3
               severity: warning
             exp_annotations:
@@ -147,16 +147,16 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'node_memory_MemTotal_bytes{instance="172.25.133.218:9100",host="node3"}'
+      - series: 'node_memory_MemTotal_bytes{instance="10.0.0.13:9100",host="node3"}'
         values: '8000000000x15'
-      - series: 'node_memory_MemAvailable_bytes{instance="172.25.133.218:9100",host="node3"}'
+      - series: 'node_memory_MemAvailable_bytes{instance="10.0.0.13:9100",host="node3"}'
         values: '500000000x15'
     alert_rule_test:
       - eval_time: 13m
         alertname: HostHighMemory
         exp_alerts:
           - exp_labels:
-              instance: 172.25.133.218:9100
+              instance: 10.0.0.13:9100
               host: node3
               severity: warning
             exp_annotations:
@@ -168,9 +168,9 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="xfs",instance="172.25.133.218:9100",host="node3"}'
+      - series: 'node_filesystem_size_bytes{mountpoint="/",fstype="xfs",instance="10.0.0.13:9100",host="node3"}'
         values: '100000000000x15'
-      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="xfs",instance="172.25.133.218:9100",host="node3"}'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/",fstype="xfs",instance="10.0.0.13:9100",host="node3"}'
         values: '10000000000x15'
     alert_rule_test:
       - eval_time: 13m
@@ -179,7 +179,7 @@ tests:
           - exp_labels:
               mountpoint: "/"
               fstype: xfs
-              instance: 172.25.133.218:9100
+              instance: 10.0.0.13:9100
               host: node3
               severity: critical
             exp_annotations:
@@ -191,7 +191,7 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'mysql_up{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+      - series: 'mysql_up{job="mysql-primary",instance="10.0.0.13:9104",host="node3"}'
         values: '0x10'
     alert_rule_test:
       - eval_time: 3m
@@ -199,7 +199,7 @@ tests:
         exp_alerts:
           - exp_labels:
               job: mysql-primary
-              instance: 172.25.133.218:9104
+              instance: 10.0.0.13:9104
               host: node3
               severity: critical
             exp_annotations:
@@ -211,9 +211,9 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'mysql_global_status_threads_connected{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+      - series: 'mysql_global_status_threads_connected{job="mysql-primary",instance="10.0.0.13:9104",host="node3"}'
         values: '140x15'
-      - series: 'mysql_global_variables_max_connections{job="mysql-primary",instance="172.25.133.218:9104",host="node3"}'
+      - series: 'mysql_global_variables_max_connections{job="mysql-primary",instance="10.0.0.13:9104",host="node3"}'
         values: '151x15'
     alert_rule_test:
       - eval_time: 8m
@@ -221,7 +221,7 @@ tests:
         exp_alerts:
           - exp_labels:
               job: mysql-primary
-              instance: 172.25.133.218:9104
+              instance: 10.0.0.13:9104
               host: node3
               severity: warning
             exp_annotations:
@@ -234,14 +234,14 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'mysql_slave_status_seconds_behind_source{job="mysql-replica",instance="172.25.133.217:9104",host="node2"}'
+      - series: 'mysql_slave_status_seconds_behind_source{job="mysql-replica",instance="10.0.0.12:9104",host="node2"}'
         values: '120x15'
     alert_rule_test:
       - eval_time: 8m
         alertname: MySQLReplicationLag
         exp_alerts:
           - exp_labels:
-              instance: 172.25.133.217:9104
+              instance: 10.0.0.12:9104
               host: node2
               severity: critical
             exp_annotations:
@@ -253,7 +253,7 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'redis_up{job="redis",instance="172.25.133.217:9121",host="node2"}'
+      - series: 'redis_up{job="redis",instance="10.0.0.12:9121",host="node2"}'
         values: '0x10'
     alert_rule_test:
       - eval_time: 3m
@@ -261,7 +261,7 @@ tests:
         exp_alerts:
           - exp_labels:
               job: redis
-              instance: 172.25.133.217:9121
+              instance: 10.0.0.12:9121
               host: node2
               severity: critical
             exp_annotations:
@@ -273,9 +273,9 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'redis_memory_max_bytes{job="redis",instance="172.25.133.217:9121",host="node2"}'
+      - series: 'redis_memory_max_bytes{job="redis",instance="10.0.0.12:9121",host="node2"}'
         values: '1000000000x18'
-      - series: 'redis_memory_used_bytes{job="redis",instance="172.25.133.217:9121",host="node2"}'
+      - series: 'redis_memory_used_bytes{job="redis",instance="10.0.0.12:9121",host="node2"}'
         values: '900000000x18'
     alert_rule_test:
       - eval_time: 13m
@@ -283,7 +283,7 @@ tests:
         exp_alerts:
           - exp_labels:
               job: redis
-              instance: 172.25.133.217:9121
+              instance: 10.0.0.12:9121
               host: node2
               severity: warning
             exp_annotations:
@@ -295,7 +295,7 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'probe_success{job="blackbox-https",instance="https://jiayu.xiaojia.online/"}'
+      - series: 'probe_success{job="blackbox-https",instance="https://example.com/"}'
         values: '0x10'
     alert_rule_test:
       - eval_time: 5m
@@ -303,11 +303,11 @@ tests:
         exp_alerts:
           - exp_labels:
               job: blackbox-https
-              instance: https://jiayu.xiaojia.online/
+              instance: https://example.com/
               severity: critical
             exp_annotations:
-              summary: '公网入口探测失败：https://jiayu.xiaojia.online/'
-              description: '从 node3 打 https://jiayu.xiaojia.online 连续 3 分钟失败。检查 VIP 归属、nginx、证书、安全组。'
+              summary: '公网入口探测失败：https://example.com/'
+              description: '从 node3 打 https://example.com 连续 3 分钟失败。检查 VIP 归属、nginx、证书、安全组。'
 
   # ============================================================
   # 用例 12：证书剩余 10 天 —— 命中 warning（7~14 天）
@@ -315,7 +315,7 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://jiayu.xiaojia.online/"}'
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://example.com/"}'
         values: '867660x70'
     alert_rule_test:
       # 30 分钟时 for: 1h 还没满足
@@ -327,7 +327,7 @@ tests:
         exp_alerts:
           - exp_labels:
               job: blackbox-tls
-              instance: https://jiayu.xiaojia.online/
+              instance: https://example.com/
               severity: warning
             exp_annotations:
               summary: 'HTTPS 证书 14 天内到期'
@@ -338,7 +338,7 @@ tests:
   # ============================================================
   - interval: 1m
     input_series:
-      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://jiayu.xiaojia.online/"}'
+      - series: 'probe_ssl_earliest_cert_expiry{job="blackbox-tls",instance="https://example.com/"}'
         values: '435660x70'
     alert_rule_test:
       - eval_time: 61m
@@ -346,7 +346,7 @@ tests:
         exp_alerts:
           - exp_labels:
               job: blackbox-tls
-              instance: https://jiayu.xiaojia.online/
+              instance: https://example.com/
               severity: critical
             exp_annotations:
               summary: 'HTTPS 证书 7 天内到期，立即续期'

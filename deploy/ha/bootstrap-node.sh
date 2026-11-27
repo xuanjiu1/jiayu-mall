@@ -22,9 +22,9 @@ set -uo pipefail
 NODE_NAME="${1:?用法: bash bootstrap-node.sh <hostname>，例如 mall-node1}"
 
 # ← 改这里：三台的私网 IP（与阿里云控制台一致）
-NODE_IPS="172.25.133.216 mall-node1
-172.25.133.217 mall-node2
-172.25.133.218 mall-node3"
+NODE_IPS="10.0.0.11 mall-node1
+10.0.0.12 mall-node2
+10.0.0.13 mall-node3"
 
 log() { printf '\n\033[36m==> %s\033[0m\n' "$*"; }
 ok()  { printf '  \033[32m✓\033[0m %s\n' "$*"; }

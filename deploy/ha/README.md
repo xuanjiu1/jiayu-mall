@@ -1,7 +1,7 @@
 # 双机高可用（阿里云 HAVIP + keepalived）
 
 > **地址约定**：本文档里的 `192.168.1.x` 只是示意。当前实际环境（中国香港 D）为
-> 台 1 `172.25.133.216`、台 2 `172.25.133.217`、台 3 `172.25.133.218`，HaVip 用 `172.25.133.100`。
+> 台 1 `10.0.0.11`、台 2 `10.0.0.12`、台 3 `10.0.0.13`，HaVip 用 `10.0.0.100`。
 > `keepalived-*.conf` 与 `bootstrap-node.sh` 已按实际地址填好，**照抄文档命令时要替换 IP**。
 
 三台机器的角色分配见根目录 README，这里是**入口层**在阿里云上的落地方式。
@@ -243,7 +243,7 @@ FAULT 属于「自己让出」，走的是「对端下线」路径，不受 `nop
 docker stop jiayu-nginx-1
 
 # 约 6~10 秒后
-ip -br a | grep 172.25.133.100      # 备机应该出现
+ip -br a | grep 10.0.0.100      # 备机应该出现
 journalctl -u keepalived --since '-2min' --no-pager | grep -iE 'FAULT|MASTER|priority'
 #   期望：本机 Entering FAULT STATE → 备机 Entering MASTER STATE
 ```
@@ -356,8 +356,8 @@ chmod 600 .env
 
 | 机器 | `MYSQL_READ_HOSTS` |
 |---|---|
-| node1 | `172.25.133.216:3306` |
-| node2 | `172.25.133.217:3306` |
+| node1 | `10.0.0.11:3306` |
+| node2 | `10.0.0.12:3306` |
 
 **`MALL_SECRET` 两台必须一致**，否则用户在 A 机登录、请求被 nginx 分到 B 机会被判未登录。
 
@@ -367,8 +367,8 @@ chmod 600 .env
 
 ```bash
 # 本机执行
-scp -r public/uploads root@8.217.64.197:/data/
-scp -r public/uploads root@47.238.223.197:/data/
+scp -r public/uploads root@<node1-eip>:/data/
+scp -r public/uploads root@<node2-eip>:/data/
 ```
 
 `docker-compose.app.yml` 已经把 `/data/uploads` 挂到容器的 `/app/public/uploads`。
@@ -414,8 +414,8 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/api/health/ready
 
 ```bash
 # 两台各一行（填**另一台**的内网地址）
-#   node1  .env:  UPLOADS_PEER=http://172.25.133.217:3000
-#   node2  .env:  UPLOADS_PEER=http://172.25.133.216:3000
+#   node1  .env:  UPLOADS_PEER=http://10.0.0.12:3000
+#   node2  .env:  UPLOADS_PEER=http://10.0.0.11:3000
 ```
 
 这样做的代价与边界：

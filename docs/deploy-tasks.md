@@ -11,11 +11,11 @@
 
 | 角色 | 内网 IP | 公网 IP | 部署内容 |
 |---|---|---|---|
-| mall-node1 | `172.25.133.216` | 8.217.64.197 | app + nginx + MySQL 从 + Redis + 哨兵 |
-| mall-node2 | `172.25.133.217` | 47.238.223.197 | app + nginx + MySQL 从 + Redis + 哨兵 |
-| mall-node3 | `172.25.133.218` | 47.238.222.6 | MySQL 主 + Redis 从 + 哨兵 |
-| harbor | `172.25.128.1` | 47.238.103.188 | 镜像仓库（2C4G） |
-| HaVip | `172.25.133.100` | EIP `47.242.20.6` | 对外唯一入口 |
+| mall-node1 | `10.0.0.11` | <node1-eip> | app + nginx + MySQL 从 + Redis + 哨兵 |
+| mall-node2 | `10.0.0.12` | <node2-eip> | app + nginx + MySQL 从 + Redis + 哨兵 |
+| mall-node3 | `10.0.0.13` | 47.238.222.6 | MySQL 主 + Redis 从 + 哨兵 |
+| harbor | `YOUR_REGISTRY_HOST` | <harbor-eip> | 镜像仓库（2C4G） |
+| HaVip | `10.0.0.100` | EIP `<node1-eip>` | 对外唯一入口 |
 
 关键参数：MySQL server-id `13/11/12`；库 `jiayu`；账号 `jiayu` / `jiayu_ro`；Redis 前缀 `jy:`。
 
@@ -49,7 +49,7 @@
 
 ## 2. 待上线：v3.1（扫码登录 / 首页改版 / 个人中心 / 后台功能）
 
-**线上现状**：`jiayu.xiaojia.online` 跑的是 tag `9791c17` 的镜像，只有基础商城 + HTTPS。
+**线上现状**：`example.com` 跑的是 tag `9791c17` 的镜像，只有基础商城 + HTTPS。
 下面这些改动**只在本地工作区**（约 50 个文件），还没构建镜像、没推 Harbor、没部署。
 
 ### 2.1 本地已完成、线上没有的东西
@@ -103,12 +103,12 @@ git add -A && git commit -m "..." && git push
 #    ⚠️ 部署目录是 /opt/jiayu（不是 /data/jiayu）
 cd /opt/jiayu && git pull
 SHA=$(git rev-parse --short HEAD)
-docker build --build-arg BASE_IMAGE=172.25.128.1:80/dockerhub/library/node:22-alpine \
-  -t 172.25.128.1:80/jiayu/jiayu-mall:$SHA .
-docker push 172.25.128.1:80/jiayu/jiayu-mall:$SHA
+docker build --build-arg BASE_IMAGE=docker.io/library/node:22-alpine \
+  -t YOUR_REGISTRY/jiayu/jiayu-mall:$SHA .
+docker push YOUR_REGISTRY/jiayu/jiayu-mall:$SHA
 
 # 3) node2：拉同一 digest
-docker pull 172.25.128.1:80/jiayu/jiayu-mall:$SHA
+docker pull YOUR_REGISTRY/jiayu/jiayu-mall:$SHA
 
 # 4) 两台：改 .env 的 APP_IMAGE 为新 sha，重建 app
 #    ⚠️ 必须叠加三个文件 + --no-deps。只用根 compose 会导致 app 去连
@@ -120,8 +120,8 @@ docker compose -f docker-compose.yml \
                up -d --no-deps app
 #    不要用 docker restart：restart 不会应用新的镜像 tag 与环境变量。
 #    双机形态还要在各自 .env 里配对端地址，否则图片会轮流 404：
-#      node1 → UPLOADS_PEER=http://172.25.133.217:3000
-#      node2 → UPLOADS_PEER=http://172.25.133.216:3000
+#      node1 → UPLOADS_PEER=http://10.0.0.12:3000
+#      node2 → UPLOADS_PEER=http://10.0.0.11:3000
 
 # 5) 两台：让入口层重新加载配置
 #    ⚠️ 必须 restart，不能用 nginx -s reload。
@@ -134,10 +134,10 @@ docker restart nginx
 # 6) 验证
 docker compose -f docker-compose.yml -f deploy/ha/docker-compose.ha.yml \
                -f deploy/ha/docker-compose.app.yml ps
-curl -s https://jiayu.xiaojia.online/api/health/ready          # 应 403（对外保护，正常）
+curl -s https://example.com/api/health/ready          # 应 403（对外保护，正常）
 docker exec jiayu-app-1 wget -qO- http://127.0.0.1:3000/api/health/ready | head -c 300
 docker exec jiayu-app-1 ls -ld /app/public/uploads             # 应指向 /data/uploads，owner 1000
-curl -sI https://jiayu.xiaojia.online/css/shop.css | grep -i cache-control   # 应为 no-cache
+curl -sI https://example.com/css/shop.css | grep -i cache-control   # 应为 no-cache
 ```
 
 上线后第一件事：登录后在「个人中心 → 账户资料」传一张头像，再用上面第 4 步的命令重建一次 app，
@@ -163,7 +163,7 @@ curl -sI https://jiayu.xiaojia.online/css/shop.css | grep -i cache-control   # �
 
 2. **新字段自动迁移，不用手工执行**。`users.avatar` 从 `VARCHAR(16)` 放宽到 255 由 `server/db/init.js` 在应用启动时完成，日志里会出现 `[db] users.avatar 已放宽到 255`。没看到这行说明迁移没跑到，要去查启动日志。
 
-3. **二维码地址自动跟随域名**。`originOf()` 取 `req.protocol + host`，nginx 已配 `proxy_set_header Host $host` 和 `X-Forwarded-Proto`，所以线上生成的码是 `https://jiayu.xiaojia.online/#/qr/xxx`，不需要手工指定。要强制固定再加 `PUBLIC_ORIGIN` 环境变量。
+3. **二维码地址自动跟随域名**。`originOf()` 取 `req.protocol + host`，nginx 已配 `proxy_set_header Host $host` 和 `X-Forwarded-Proto`，所以线上生成的码是 `https://example.com/#/qr/xxx`，不需要手工指定。要强制固定再加 `PUBLIC_ORIGIN` 环境变量。
 
 ### 2.4 首次上线后发现并修复的两个问题（2026-11-25）
 
@@ -293,12 +293,13 @@ SMS_MAIL_TO=12345678@qq.com     # 收件人，可逗号分隔多个
 
 ## 3. 进行中
 
-- [ ] **镜像上线**（第 2.2 节，当前唯一阻塞项）
-- [ ] **三端功能验收**（上线之后，在真实库上走一遍）
+- [x] **镜像上线**（第 2.2 节）—— 已上线 `63bcb99`，node1/node2 均 healthy，公网 200
+- [x] **三端功能验收**（在真实库上走一遍）—— 已在 `63bcb99` 上验完
   - 买家：扫码登录 → 浏览 → 加购 → 下单 → 支付 → 确认收货 → 评价 → 申请退款
   - 商家：看板 → 发货 → 评价回复 → 运费模板 → 库存补货
   - 管理员：商家审核 → 用户封禁 → 数据报表 → 操作日志
 - [ ] **备份演练**（node3：`npm run backup` + `npm run backup:verify`）
+  —— 至今唯一没验证过的运维能力，出问题前必须先跑一次
 
 ---
 
@@ -317,11 +318,11 @@ SMS_MAIL_TO=12345678@qq.com     # 收件人，可逗号分隔多个
 
 | 项 | 当前决定 |
 |---|---|
-| 主机 | `172.25.128.1`（2C4G，40G 系统盘） |
+| 主机 | `YOUR_REGISTRY_HOST`（2C4G，40G 系统盘） |
 | 访问方式 | **内网 IP + HTTP:80** |
-| `hostname` | `172.25.128.1`（决定镜像名前缀） |
+| `hostname` | `YOUR_REGISTRY_HOST`（决定镜像名前缀） |
 | 客户端 | node1 / node2 配 `insecure-registries` |
-| 镜像命名 | `172.25.128.1/jiayu/jiayu-mall:<git-sha>` |
+| 镜像命名 | `YOUR_REGISTRY/jiayu/jiayu-mall:<git-sha>` |
 
 ### 5.1 后续：换域名 + HTTPS（刻意保留为练习项）
 
@@ -329,12 +330,12 @@ SMS_MAIL_TO=12345678@qq.com     # 收件人，可逗号分隔多个
 
 | 阶段 | 要做的事 | 练习点 |
 |---|---|---|
-| ① 准备 | DNS 加 `harbor.xiaojia.online` → 内网 IP；四台写 `/etc/hosts` 兜底 | 内外网 DNS 差异 |
+| ① 准备 | DNS 加 `harbor.example.com` → 内网 IP；四台写 `/etc/hosts` 兜底 | 内外网 DNS 差异 |
 | ② 证书 | 申请证书（内网可用自签），配置 `https.port: 443` + `certificate`/`private_key` | 自签证书与 CA 信任 |
 | ③ 重装 | `./prepare` → `./install.sh`（Harbor 不允许热改 hostname/https） | 有状态服务重装的顺序与回滚 |
 | ④ 迁移镜像 | 旧地址 `docker pull` → 新地址 `docker tag` → `docker push` | 镜像命名与仓库地址强绑定 |
 | ⑤ 客户端切换 | 改 `insecure-registries` 或信任 CA → `systemctl restart docker` | 重启 docker 会重启所有容器 |
-| ⑥ 验证 | 两台 `docker pull harbor.xiaojia.online/jiayu/...` | 证书链、SNI、DNS |
+| ⑥ 验证 | 两台 `docker pull harbor.example.com/jiayu/...` | 证书链、SNI、DNS |
 
 ⚠️ 为什么必须「重装」而不是改配置：Harbor 的 `hostname` 会写进生成的 `common/config/registry/config.yml`、
 `core` 的环境变量和镜像名，`prepare` 只重新生成配置，已在运行的容器与已推送的镜像名不会自动跟着变。

@@ -12,15 +12,15 @@
 #   docker compose logs -f mysql
 #
 # 三台的 .env 差异：
-#   node3  172.25.133.218  ROLE=source   SERVER_ID=13
-#   node1  172.25.133.216  ROLE=replica  SERVER_ID=11
-#   node2  172.25.133.217  ROLE=replica  SERVER_ID=12
+#   node3  10.0.0.13  ROLE=source   SERVER_ID=13
+#   node1  10.0.0.11  ROLE=replica  SERVER_ID=11
+#   node2  10.0.0.12  ROLE=replica  SERVER_ID=12
 
 name: jiayu-mysql
 
 services:
   mysql:
-    image: 172.25.128.1/dockerhub/library/mysql:8.4        # 走内网 Harbor 代理缓存（首次回源 Docker Hub）
+    image: docker.io/library/mysql:8.4        # 走内网 Harbor 代理缓存（首次回源 Docker Hub）
     container_name: mysql
     restart: always
 

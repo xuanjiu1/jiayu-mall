@@ -14,7 +14,7 @@
 
 ```bash
 docker compose -f /path/to/deploy/nginx/docker-compose.yml ps
-ip -4 a | grep 172.25.133.100          # VIP 在某台上
+ip -4 a | grep 10.0.0.100          # VIP 在某台上
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/   # 200 = 现在是 HTTP 在服务
 ```
 
@@ -40,7 +40,7 @@ cd "$REPO" && echo "$REPO"
 |---|---|
 | 1 | 数字证书管理服务 → **SSL 证书** → 免费证书 → 创建证书 |
 | 2 | 选「个人测试证书（免费版）」，数量 1 |
-| 3 | 点 **证书申请**，域名填 `jiayu.xiaojia.online` |
+| 3 | 点 **证书申请**，域名填 `example.com` |
 | 4 | 域名验证方式选 **手动 DNS 验证**（比文件验证省事，不用改 nginx） |
 | 5 | 按提示到 DNS 控制台加一条 `TXT` 记录，等 1~10 分钟生效 |
 | 6 | 回来点 **验证**，状态变 **已签发** |
@@ -49,8 +49,8 @@ cd "$REPO" && echo "$REPO"
 下载的 zip 里通常有两个文件：
 
 ```
-xxxxx_jiayu.xiaojia.online.pem    ← 证书（含中间证书）
-xxxxx_jiayu.xiaojia.online.key    ← 私钥
+xxxxx_example.com.pem    ← 证书（含中间证书）
+xxxxx_example.com.key    ← 私钥
 ```
 
 > ⚠️ **私钥泄露等于证书作废**。这个 zip 不要放网盘、不要进 Git、不要发群里。
@@ -64,11 +64,11 @@ xxxxx_jiayu.xiaojia.online.key    ← 私钥
 
 ```bash
 mkdir -p ~/WorkBuddy/.tmp-cert && cd ~/WorkBuddy/.tmp-cert
-unzip -o ~/Downloads/xxxxxx_jiayu.xiaojia.online_nginx.zip
+unzip -o ~/Downloads/xxxxxx_example.com_nginx.zip
 
 # 统一改名（nginx.conf 里写死的是这两个名字）
-mv *_jiayu.xiaojia.online.pem fullchain.pem
-mv *_jiayu.xiaojia.online.key privkey.pem
+mv *_example.com.pem fullchain.pem
+mv *_example.com.key privkey.pem
 ls -l
 ```
 
@@ -94,9 +94,9 @@ openssl rsa -in privkey.pem -pubout 2>/dev/null | openssl md5
 
 | 检查 | 期望 |
 |---|---|
-| ① | `subject=CN = jiayu.xiaojia.online` |
+| ① | `subject=CN = example.com` |
 | ② | `notAfter` 在未来 3 个月内（免费证书 90 天） |
-| ③ | 含 `DNS:jiayu.xiaojia.online`，可能还有 `DNS:www.jiayu.xiaojia.online` |
+| ③ | 含 `DNS:example.com`，可能还有 `DNS:www.example.com` |
 | ④ | `2`（是 `1` 说明只有叶证书，客户端会报链错误） |
 | ⑤ | 两行 md5 一致 |
 
@@ -107,8 +107,8 @@ openssl rsa -in privkey.pem -pubout 2>/dev/null | openssl md5
 ```bash
 cd ~/WorkBuddy/.tmp-cert
 
-scp fullchain.pem privkey.pem root@8.217.64.197:/tmp/      # node1
-scp fullchain.pem privkey.pem root@47.238.223.197:/tmp/    # node2
+scp fullchain.pem privkey.pem root@<node1-eip>:/tmp/      # node1
+scp fullchain.pem privkey.pem root@<node2-eip>:/tmp/    # node2
 ```
 
 > 证书不进中转、不进 Git、不打包——直接 scp 到目标机，减少中间落盘。
@@ -262,21 +262,21 @@ curl -sI http://127.0.0.1/ | head -3
 
 ```bash
 # 不加 -k：能过校验才说明 fullchain 里带了中间证书
-curl -sI --resolve jiayu.xiaojia.online:443:127.0.0.1 https://jiayu.xiaojia.online/ | head -5
+curl -sI --resolve example.com:443:127.0.0.1 https://example.com/ | head -5
 ```
 
 ```bash
-echo | openssl s_client -connect 127.0.0.1:443 -servername jiayu.xiaojia.online 2>/dev/null \
+echo | openssl s_client -connect 127.0.0.1:443 -servername example.com 2>/dev/null \
   | openssl x509 -noout -subject -issuer -dates
 ```
 
-期望 `HTTP/2 200`，证书 `subject=CN=jiayu.xiaojia.online`、issuer 为 DigiCert 体系。
+期望 `HTTP/2 200`，证书 `subject=CN=example.com`、issuer 为 DigiCert 体系。
 若报 `SSL certificate problem`，说明中间证书没打进去，回第 2 步查链张数。
 
 **8.2 确认 8081 出不了本机**（在 node2 上执行）
 
 ```bash
-curl -s -m 2 -o /dev/null -w 'remote-8081=%{http_code}\n' http://172.25.133.216:8081/healthz
+curl -s -m 2 -o /dev/null -w 'remote-8081=%{http_code}\n' http://10.0.0.11:8081/healthz
 ```
 
 期望 `000`（连接失败）。返 `200` 说明 `host_ip` 没生效，回 compose 查。
@@ -325,13 +325,13 @@ node1 的日志差别是 `(VI_MALL) setting VIPs.`（装回），而不是 `remo
 **9.3 校验 VIP 落位**
 
 ```bash
-ip -4 a | grep 172.25.133.100
-curl -skI https://172.25.133.100/ -H 'Host: jiayu.xiaojia.online' | head -2
+ip -4 a | grep 10.0.0.100
+curl -skI https://10.0.0.100/ -H 'Host: example.com' | head -2
 ```
 
 | 检查 | 期望 |
 |---|---|
-| node1 `ip a` | 有 `172.25.133.100` |
+| node1 `ip a` | 有 `10.0.0.100` |
 | node2 `ip a` | **没有**（两边都有 = 脑裂，立即停手） |
 | VIP curl | `HTTP/2 200` |
 
@@ -361,17 +361,17 @@ curl -skI https://172.25.133.100/ -H 'Host: jiayu.xiaojia.online' | head -2
 
 ```bash
 # ① 80 只做跳转
-curl -sI http://jiayu.xiaojia.online/ | head -3
+curl -sI http://example.com/ | head -3
 
 # ② 443 业务可用
-curl -sI https://jiayu.xiaojia.online/ | head -2
+curl -sI https://example.com/ | head -2
 
 # ③ 健康端点对外必须 403
-curl -s -o /dev/null -w 'api-health=%{http_code}\n' https://jiayu.xiaojia.online/api/health
-curl -s -o /dev/null -w 'api-ready=%{http_code}\n'  https://jiayu.xiaojia.online/api/health/ready
+curl -s -o /dev/null -w 'api-health=%{http_code}\n' https://example.com/api/health
+curl -s -o /dev/null -w 'api-ready=%{http_code}\n'  https://example.com/api/health/ready
 
 # ④ 确认首页确实是 HTML（防止把 SPA 兜底误当接口）
-curl -s -o /dev/null -w 'home-ct=%{content_type}\n' https://jiayu.xiaojia.online/
+curl -s -o /dev/null -w 'home-ct=%{content_type}\n' https://example.com/
 ```
 
 | # | 期望 |
@@ -381,7 +381,7 @@ curl -s -o /dev/null -w 'home-ct=%{content_type}\n' https://jiayu.xiaojia.online
 | ③ | 两个都是 `403` |
 | ④ | `text/html; charset=UTF-8` |
 
-最后浏览器开 `https://jiayu.xiaojia.online/`：地址栏有锁、点开证书 issuer 为 DigiCert、有效期正确、商品能加载。
+最后浏览器开 `https://example.com/`：地址栏有锁、点开证书 issuer 为 DigiCert、有效期正确、商品能加载。
 
 ---
 
@@ -391,7 +391,7 @@ curl -s -o /dev/null -w 'home-ct=%{content_type}\n' https://jiayu.xiaojia.online
 |---|---|---|
 | **一级**<br>换证书 | 证书过期/换了新证 | 覆盖 `/data/certs/jiayu/` 两文件 → `docker compose restart nginx` → 重跑第 8.1 步 |
 | **二级**<br>配置有问题 | nginx 起不来 / 大量 502 | `git checkout HEAD~1 -- deploy/nginx.conf deploy/nginx/` → `docker compose up -d` → 重跑第 8 步 |
-| **三级**<br>彻底回 HTTP | TLS 短期无法修好 | 两台 `systemctl stop keepalived` → 改 `nginx.conf` 为纯 HTTP 反代 → `up -d` → 手动在 master 上 `ip addr add 172.25.133.100/24 dev eth0` 保业务 |
+| **三级**<br>彻底回 HTTP | TLS 短期无法修好 | 两台 `systemctl stop keepalived` → 改 `nginx.conf` 为纯 HTTP 反代 → `up -d` → 手动在 master 上 `ip addr add 10.0.0.100/24 dev eth0` 保业务 |
 
 > 三级回滚只在前两级都失败时用，代价是丢 TLS 和自动故障转移，必须同时通知业务方。
 
@@ -459,8 +459,8 @@ openssl x509 -in fullchain.pem -noout -subject -dates -ext subjectAltName
 grep -c "BEGIN CERTIFICATE" fullchain.pem
 
 # === 上传 ===
-scp fullchain.pem privkey.pem root@8.217.64.197:/tmp/
-scp fullchain.pem privkey.pem root@47.238.223.197:/tmp/
+scp fullchain.pem privkey.pem root@<node1-eip>:/tmp/
+scp fullchain.pem privkey.pem root@<node2-eip>:/tmp/
 
 # === 落盘（服务器）===
 mkdir -p /data/certs/jiayu && mv /tmp/*.pem /data/certs/jiayu/
@@ -476,16 +476,16 @@ docker compose up -d && docker compose ps
 # === 本机验证 ===
 curl -s -o /dev/null -w 'healthz=%{http_code}\n' http://127.0.0.1:8081/healthz
 curl -s -o /dev/null -w 'readyz=%{http_code}\n'  http://127.0.0.1:8081/readyz
-curl -sI --resolve jiayu.xiaojia.online:443:127.0.0.1 https://jiayu.xiaojia.online/ | head -5
+curl -sI --resolve example.com:443:127.0.0.1 https://example.com/ | head -5
 
 # === keepalived（先备后主）===
 install -m 755 deploy/ha/chk_mall.sh /etc/keepalived/chk_mall.sh
 bash /etc/keepalived/chk_mall.sh; echo "exit=$?"
 systemctl reload keepalived
-ip -4 a | grep 172.25.133.100
+ip -4 a | grep 10.0.0.100
 
 # === 公网（本地电脑）===
-curl -sI http://jiayu.xiaojia.online/ | head -3
-curl -sI https://jiayu.xiaojia.online/ | head -2
-curl -s -o /dev/null -w '%{http_code}\n' https://jiayu.xiaojia.online/api/health
+curl -sI http://example.com/ | head -3
+curl -sI https://example.com/ | head -2
+curl -s -o /dev/null -w '%{http_code}\n' https://example.com/api/health
 ```

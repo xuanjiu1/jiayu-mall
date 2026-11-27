@@ -270,9 +270,9 @@ docker compose up -d
 
 | 机器 | ROLE | SERVER_ID | PRIVATE_IP |
 |---|---|---|---|
-| node3 | `source` | 13 | 172.25.133.218 |
-| node1 | `replica` | 11 | 172.25.133.216 |
-| node2 | `replica` | 12 | 172.25.133.217 |
+| node3 | `source` | 13 | 10.0.0.13 |
+| node1 | `replica` | 11 | 10.0.0.11 |
+| node2 | `replica` | 12 | 10.0.0.12 |
 
 从手工 run 迁移过来：先 `docker rm -f mysql`（**数据在 `/data/mysql`，不会丢**），再 `up -d`，
 否则 `container_name: mysql` 会冲突。

@@ -31,18 +31,18 @@ scrape_configs:
   - job_name: node
     scrape_interval: 30s
     static_configs:
-      - targets: ['172.25.133.216:9100']
+      - targets: ['10.0.0.11:9100']
         labels: { host: node1, role: app }
-      - targets: ['172.25.133.217:9100']
+      - targets: ['10.0.0.12:9100']
         labels: { host: node2, role: app }
-      - targets: ['172.25.133.218:9100']
+      - targets: ['10.0.0.13:9100']
         labels: { host: node3, role: db }
 
   # ---------- MySQL 主库（node3）----------
   - job_name: mysql-primary
     scrape_interval: 30s
     static_configs:
-      - targets: ['172.25.133.218:9104']
+      - targets: ['10.0.0.13:9104']
         labels: { host: node3, role: primary }
 
   # ---------- MySQL 从库（node1 / node2）----------
@@ -50,18 +50,18 @@ scrape_configs:
   - job_name: mysql-replica
     scrape_interval: 30s
     static_configs:
-      - targets: ['172.25.133.216:9104']
+      - targets: ['10.0.0.11:9104']
         labels: { host: node1, role: replica }
-      - targets: ['172.25.133.217:9104']
+      - targets: ['10.0.0.12:9104']
         labels: { host: node2, role: replica }
 
   # ---------- Redis（node1 / node2，host 网络）----------
   - job_name: redis
     scrape_interval: 30s
     static_configs:
-      - targets: ['172.25.133.216:9121']
+      - targets: ['10.0.0.11:9121']
         labels: { host: node1 }
-      - targets: ['172.25.133.217:9121']
+      - targets: ['10.0.0.12:9121']
         labels: { host: node2 }
 
   # ---------- 黑盒探测：公网入口是否可用 + 证书何时过期 ----------
@@ -71,7 +71,7 @@ scrape_configs:
     params:
       module: [http_2xx]
     static_configs:
-      - targets: ['https://jiayu.xiaojia.online/']
+      - targets: ['https://example.com/']
         labels: { probe: homepage }
     relabel_configs:
       - source_labels: [__address__]
@@ -88,7 +88,7 @@ scrape_configs:
     params:
       module: [http_2xx]
     static_configs:
-      - targets: ['https://jiayu.xiaojia.online/']
+      - targets: ['https://example.com/']
         labels: { probe: tls }
     relabel_configs:
       - source_labels: [__address__]

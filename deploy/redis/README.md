@@ -47,12 +47,12 @@ maxmemory 512mb
 maxmemory-policy allkeys-lru
 
 # ---- 安全（集群内所有节点必须一致）----
-requirepass 'Jy_Redis_2026'
-masterauth  'Jy_Redis_2026'
+requirepass 'CHANGE_ME_REDIS'
+masterauth  'CHANGE_ME_REDIS'
 EOF
 
 redis-server redis.conf
-redis-cli -p 7001 -a 'Jy_Redis_2026' ping     # 期望 PONG
+redis-cli -p 7001 -a 'CHANGE_ME_REDIS' ping     # 期望 PONG
 ```
 
 其余 5 个实例照抄，把 `7001` 换成对应端口、`nodes-7001.conf` 换成对应文件名。
@@ -61,7 +61,7 @@ redis-cli -p 7001 -a 'Jy_Redis_2026' ping     # 期望 PONG
 ## 四、建集群（只在其中一台执行一次）
 
 ```bash
-redis-cli -a 'Jy_Redis_2026' --cluster create \
+redis-cli -a 'CHANGE_ME_REDIS' --cluster create \
   192.168.1.11:7001 192.168.1.11:7002 \
   192.168.1.12:7003 192.168.1.12:7004 \
   192.168.1.13:7005 192.168.1.13:7006 \
@@ -181,10 +181,10 @@ done
 
 ```bash
 docker run --rm --network host redis:7-alpine redis-cli \
-  -a 'Jy_Redis_2026' --cluster create \
-  172.25.133.216:7001 172.25.133.216:7002 \
-  172.25.133.217:7003 172.25.133.217:7004 \
-  172.25.133.218:7005 172.25.133.218:7006 \
+  -a 'CHANGE_ME_REDIS' --cluster create \
+  10.0.0.11:7001 10.0.0.11:7002 \
+  10.0.0.12:7003 10.0.0.12:7004 \
+  10.0.0.13:7005 10.0.0.13:7006 \
   --cluster-replicas 1 --cluster-yes
 ```
 
@@ -194,7 +194,7 @@ docker run --rm --network host redis:7-alpine redis-cli \
 
 ```bash
 docker run --rm --network host redis:7-alpine redis-cli \
-  -a 'Jy_Redis_2026' -c -p 7001 cluster nodes
+  -a 'CHANGE_ME_REDIS' -c -p 7001 cluster nodes
 ```
 
 如果某个分片的主从落在同一台机器上，用 `CLUSTER REPLICATE` 手工改绑，别放着不管。
@@ -235,11 +235,11 @@ save ""                        # 关 RDB 快照
 
 ```bash
 # 三个关键项
-docker exec -e REDISCLI_AUTH='Jy_Redis_2026' redis-7001 \
+docker exec -e REDISCLI_AUTH='CHANGE_ME_REDIS' redis-7001 \
   redis-cli -p 7001 config get appendonly aof-use-rdb-preamble save
 
 # 看实际有没有在落盘
-docker exec -e REDISCLI_AUTH='Jy_Redis_2026' redis-7001 \
+docker exec -e REDISCLI_AUTH='CHANGE_ME_REDIS' redis-7001 \
   redis-cli -p 7001 info persistence | grep -E 'aof_enabled|aof_last_bgrewrite|rdb_last_save|loading'
 
 # AOF 文件大小（每个实例在各自 /data 目录下）
@@ -266,9 +266,9 @@ deploy/redis/
 
 | 机器 | 数据节点 | 哨兵 | 角色 |
 |---|---|---|---|
-| node1 `172.25.133.216` | 6379 | 26379 | **主** |
-| node2 `172.25.133.217` | 6379 | 26379 | 从 |
-| node3 `172.25.133.218` | 6379 | 26379 | 从 |
+| node1 `10.0.0.11` | 6379 | 26379 | **主** |
+| node2 `10.0.0.12` | 6379 | 26379 | 从 |
+| node3 `10.0.0.13` | 6379 | 26379 | 从 |
 
 三个哨兵分布在三台，quorum = 2：任意一台机器宕机，剩下两个仍能投票选出新主。
 
@@ -290,7 +290,7 @@ docker run -d --name redis --restart=always --network host \
 docker run -d --name redis --restart=always --network host \
   -v /opt/jiayu/deploy/redis/sentinel/redis.conf:/usr/local/etc/redis/redis.conf:ro \
   -v /data/redis/data:/data \
-  redis:7-alpine redis-server /usr/local/etc/redis/redis.conf --replicaof 172.25.133.216 6379
+  redis:7-alpine redis-server /usr/local/etc/redis/redis.conf --replicaof 10.0.0.11 6379
 ```
 
 `--replicaof` 只是给第一次拉起一个方向，之后"跟谁"由哨兵接管。
@@ -324,15 +324,15 @@ docker run -d --name sentinel --restart=always --network host \
 
 ```bash
 # ① 哨兵认为的主库是谁（切换后这条会变）
-docker exec sentinel redis-cli -p 26379 -a 'Jy_Redis_2026' \
+docker exec sentinel redis-cli -p 26379 -a 'CHANGE_ME_REDIS' \
   sentinel get-master-addr-by-name mall-master
 
 # ② 主库下挂了几个从、哨兵互相是否发现
-docker exec sentinel redis-cli -p 26379 -a 'Jy_Redis_2026' \
+docker exec sentinel redis-cli -p 26379 -a 'CHANGE_ME_REDIS' \
   sentinel master mall-master | grep -E 'num-slaves|num-other-sentinels|flags'
 
 # ③ 数据节点视角的主从关系
-docker exec redis redis-cli -a 'Jy_Redis_2026' info replication | head -5
+docker exec redis redis-cli -a 'CHANGE_ME_REDIS' info replication | head -5
 
 # ④ 应用侧（配好 REDIS_SENTINELS 之后）
 curl -s http://127.0.0.1:3000/api/health/ready | grep -o '"cache":{[^}]*}'
@@ -349,18 +349,18 @@ docker stop redis
 date +%H:%M:%S
 
 # 约 5~15 秒后，在任意一台看哨兵选出的新主
-docker exec -e REDISCLI_AUTH=Jy_Redis_2026 sentinel redis-cli -p 26379 \
+docker exec -e REDISCLI_AUTH=CHANGE_ME_REDIS sentinel redis-cli -p 26379 \
   sentinel get-master-addr-by-name mall-master
 #   期望：返回 .217 或 .218，不再是 .216
 
 # 到新主那台确认它已升主
-docker exec -e REDISCLI_AUTH=Jy_Redis_2026 redis redis-cli -p 6379 info replication | head -4
+docker exec -e REDISCLI_AUTH=CHANGE_ME_REDIS redis redis-cli -p 6379 info replication | head -4
 #   期望 role:master + connected_slaves:1
 
 # 把 node1 启回来：它会自动变成新主的从库
 docker start redis
 sleep 15
-docker exec -e REDISCLI_AUTH=Jy_Redis_2026 redis redis-cli -p 6379 info replication | head -3
+docker exec -e REDISCLI_AUTH=CHANGE_ME_REDIS redis redis-cli -p 6379 info replication | head -3
 #   期望 role:slave + master_host 指向新主
 ```
 
@@ -368,11 +368,11 @@ docker exec -e REDISCLI_AUTH=Jy_Redis_2026 redis redis-cli -p 6379 info replicat
 
 ```
 23:33:55  docker stop redis（node1）
-23:34:10  sentinel get-master-addr-by-name → 172.25.133.218（约 15 秒）
-          node3: role:master, slave0=172.25.133.217（node2 已改跟新主）
+23:34:10  sentinel get-master-addr-by-name → 10.0.0.13（约 15 秒）
+          node3: role:master, slave0=10.0.0.12（node2 已改跟新主）
 23:35:xx  docker start redis（node1）
           5 秒后：role:master, connected_slaves:0   ← 见 12.6
-          再查：  role:slave,  master_host=172.25.133.218
+          再查：  role:slave,  master_host=10.0.0.13
 ```
 
 切换窗口内的表现：写请求报 `READONLY You can't write against a read only replica`（打到旧主时）或连接失败，
@@ -411,7 +411,7 @@ node1 当初是 `docker compose up -d`（base，无 `--replicaof`）创建的，
 哨兵一直在监控 `mall-master`。它发现 node1 自称 master、但**不是当前公告的主**，于是发一条：
 
 ```
-REPLICAOF 172.25.133.218 6379
+REPLICAOF 10.0.0.13 6379
 ```
 
 日志里对应 `+convert-to-slave` 事件。之后 node1 才开始同步，`master_link_status` 变 `up`。

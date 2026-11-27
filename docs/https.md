@@ -1,6 +1,6 @@
 # HTTPS 落地（阿里云免费证书 + 双机 nginx 终结）
 
-> 目标：`https://jiayu.xiaojia.online` 可访问，80 自动跳 443，证书在两台机器上一致，
+> 目标：`https://example.com` 可访问，80 自动跳 443，证书在两台机器上一致，
 > 续期有明确 SOP 和提醒，不靠"记得去换"。
 >
 > **只想照着敲命令** → 看 `docs/https-runbook.md`（纯操作手册，含每步期望输出与回滚方案）。
@@ -27,7 +27,7 @@
 1. 控制台搜 **数字证书管理服务（SSL 证书）**
 2. 左侧 **证书管理 → 个人测试证书（原免费证书）**
 3. **立即购买** → 选 `个人测试证书（免费版）` → 数量 `20` → 0 元下单，领取额度
-4. 回到列表点 **创建证书** → 输入域名 `jiayu.xiaojia.online` → 确定
+4. 回到列表点 **创建证书** → 输入域名 `example.com` → 确定
 5. 点 **证书申请** → 域名验证方式选 **手动 DNS 验证** → 提交审核
 6. 按页面给出的 TXT 记录，到 **云解析 DNS** 添加：
    - 记录类型 `TXT`、主机记录 `_dnsauth.jiayu`（以控制台显示为准）、记录值照抄
@@ -51,11 +51,11 @@ chmod 700 /data/certs/jiayu
 把下载的两个文件拷到两台（你本机执行，按实际文件名替换）：
 
 ```bash
-scp 下载目录/jiayu.xiaojia.online.pem root@8.217.64.197:/data/certs/jiayu/fullchain.pem
-scp 下载目录/jiayu.xiaojia.online.key root@8.217.64.197:/data/certs/jiayu/privkey.pem
+scp 下载目录/example.com.pem root@<node1-eip>:/data/certs/jiayu/fullchain.pem
+scp 下载目录/example.com.key root@<node1-eip>:/data/certs/jiayu/privkey.pem
 
-scp 下载目录/jiayu.xiaojia.online.pem root@47.238.223.197:/data/certs/jiayu/fullchain.pem
-scp 下载目录/jiayu.xiaojia.online.key root@47.238.223.197:/data/certs/jiayu/privkey.pem
+scp 下载目录/example.com.pem root@<node2-eip>:/data/certs/jiayu/fullchain.pem
+scp 下载目录/example.com.key root@<node2-eip>:/data/certs/jiayu/privkey.pem
 ```
 
 ### 3.2 权限（两台）
@@ -75,7 +75,7 @@ openssl x509 -in /data/certs/jiayu/fullchain.pem -noout -subject -issuer -dates
 ```
 
 要能看到：
-- `subject=CN = jiayu.xiaojia.online`
+- `subject=CN = example.com`
 - `notAfter` 是 3 个月后
 
 **链完整性检查**（这条最容易漏，缺中间证书时浏览器能开、App 会报错）：
@@ -181,30 +181,30 @@ sleep 5 && journalctl -u keepalived -n 15 --no-pager
 
 ```bash
 # ① 本机 443 通（跳过 DNS 与 VIP）
-curl -sk -o /dev/null -w 'local443=%{http_code}\n' https://127.0.0.1/ -H 'Host: jiayu.xiaojia.online'
+curl -sk -o /dev/null -w 'local443=%{http_code}\n' https://127.0.0.1/ -H 'Host: example.com'
 
 # ② 80 只做跳转
-curl -s -o /dev/null -w 'redirect=%{http_code} -> %{redirect_url}\n' http://jiayu.xiaojia.online/
+curl -s -o /dev/null -w 'redirect=%{http_code} -> %{redirect_url}\n' http://example.com/
 
 # ③ 证书信息（issuer / 有效期 / SAN）
-echo | openssl s_client -connect jiayu.xiaojia.online:443 -servername jiayu.xiaojia.online 2>/dev/null \
+echo | openssl s_client -connect example.com:443 -servername example.com 2>/dev/null \
   | openssl x509 -noout -subject -issuer -dates
 
 # ④ 链完整性（缺中间证书时这里会报 unable to verify）
-echo | openssl s_client -connect jiayu.xiaojia.online:443 -servername jiayu.xiaojia.online 2>/dev/null \
+echo | openssl s_client -connect example.com:443 -servername example.com 2>/dev/null \
   | grep -E 'Verify return code'
 
 # ⑤ 业务链路
-curl -s -o /dev/null -w 'home=%{http_code}\n' https://jiayu.xiaojia.online/
-curl -s 'https://jiayu.xiaojia.online/api/products?limit=1' | head -c 120; echo
+curl -s -o /dev/null -w 'home=%{http_code}\n' https://example.com/
+curl -s 'https://example.com/api/products?limit=1' | head -c 120; echo
 
 # ⑥ 探针（本机回环端口，keepalived 用的就是它）
 curl -s -o /dev/null -w 'liveness=%{http_code}\n'  http://127.0.0.1:8081/healthz
 curl -s http://127.0.0.1:8081/readyz | head -c 200; echo
 
 # ⑦ 暴露面检查：外网不该看到探针与健康详情
-curl -s -o /dev/null -w 'public-health=%{http_code}\n' https://jiayu.xiaojia.online/api/health/ready
-timeout 2 bash -c "cat < /dev/null > /dev/tcp/47.242.20.6/8081" && echo "❌ 8081 暴露了" || echo "8081 未暴露 ✓"
+curl -s -o /dev/null -w 'public-health=%{http_code}\n' https://example.com/api/health/ready
+timeout 2 bash -c "cat < /dev/null > /dev/tcp/<node1-eip>/8081" && echo "❌ 8081 暴露了" || echo "8081 未暴露 ✓"
 ```
 
 **判定标准**：
@@ -219,7 +219,7 @@ timeout 2 bash -c "cat < /dev/null > /dev/tcp/47.242.20.6/8081" && echo "❌ 808
 | ⑥ | `liveness=200`，`readyz` 返回 `"db":"ok"` | 探针可用 |
 | ⑦ | `public-health=403`，`8081 未暴露` | **安全设计生效** |
 
-浏览器再开一次 `https://jiayu.xiaojia.online/`，地址栏要有锁。
+浏览器再开一次 `https://example.com/`，地址栏要有锁。
 
 ### 5.1 探针为什么单独占 8081（而不是留在 80 上）
 
@@ -297,7 +297,7 @@ scp 新.key root@<ip>:/data/certs/jiayu/privkey.pem
 docker run --rm -v /opt/jiayu/deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro \
   -v /opt/jiayu/deploy/ha/upstream.conf:/etc/nginx/conf.d/00-upstream.conf:ro \
   -v /data/certs/jiayu:/etc/nginx/certs:ro \
-  172.25.128.1/dockerhub/library/nginx:1.27-alpine nginx -t \
+  docker.io/library/nginx:1.27-alpine nginx -t \
   && docker exec nginx nginx -s reload
 ```
 
@@ -335,6 +335,6 @@ openssl x509 -in /data/certs/jiayu/fullchain.pem -noout -fingerprint -sha256
 | 浏览器正常，App/Java 报证书链错误 | 只放了叶证书，缺中间证书 | `grep -c BEGIN CERTIFICATE` 应为 2 |
 | 80 打开还是 http，不跳转 | 改完配置没重建容器 | `docker compose up -d`（不是 restart） |
 | VIP 漂移后提示证书过期 | 只更新了一台 | 两台都要换，并用指纹核对 |
-| `ERR_CERT_COMMON_NAME_INVALID` | 证书域名与访问域名不一致 | 确认访问的是 `jiayu.xiaojia.online` |
+| `ERR_CERT_COMMON_NAME_INVALID` | 证书域名与访问域名不一致 | 确认访问的是 `example.com` |
 | 443 连不上 | 安全组没放 443 | 控制台加入方向 `443/443` |
 | healthcheck 变 unhealthy | 80 全量 301 导致探针失败 | 本配置已保留 `/api/health` 直通 |

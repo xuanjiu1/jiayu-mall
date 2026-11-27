@@ -20,5 +20,5 @@ services:
       - --port
       - "6379"
       - --replicaof
-      - ${PRIMARY_IP:?请在 .env 设置主节点内网 IP，如 172.25.133.216}
+      - ${PRIMARY_IP:?请在 .env 设置主节点内网 IP，如 10.0.0.11}
       - "6379"

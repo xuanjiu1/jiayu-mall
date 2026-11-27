@@ -23,7 +23,7 @@ groups:
           # 所以这里只用一定存在的 instance 标签
           summary: '抓取失败：{{ $labels.instance }}（{{ $labels.job }}）'
           description: 'Prometheus 连续 2 分钟抓不到该目标。可能是进程退出、端口不通，或安全组拦截。'
-          runbook_url: 'https://jiayu.xiaojia.online/#/help/troubleshooting'
+          runbook_url: 'https://example.com/#/help/troubleshooting'
 
       - alert: HostHighCpu
         expr: >
@@ -135,7 +135,7 @@ groups:
           severity: critical
         annotations:
           summary: '公网入口探测失败：{{ $labels.instance }}'
-          description: '从 node3 打 https://jiayu.xiaojia.online 连续 3 分钟失败。检查 VIP 归属、nginx、证书、安全组。'
+          description: '从 node3 打 https://example.com 连续 3 分钟失败。检查 VIP 归属、nginx、证书、安全组。'
 
       - alert: TLSCertExpiringSoon
         expr: >
