@@ -46,7 +46,7 @@
 
 | 项 | 值 |
 |---|---|
-| 机器 | 3 台 ECS，同 VPC 内网 `172.25.133.216/217/218` |
+| 机器 | 3 台 ECS，同 VPC 内网 `10.0.0.11/12/13` |
 | 监控 target | 11 个（3 node + 3 mysqld + 2 redis + 1 prometheus + 2 blackbox） |
 | 告警规则 | 4 组 13 条，`promtool test rules` 14 个用例 |
 | 抓取间隔 | 业务 15s，资源类 30s |
@@ -96,7 +96,7 @@ location /api/ { proxy_pass http://backend/; }   # 替换匹配部分：/api/use
 我们监控面板那段故意不带斜杠：
 
 ```nginx
-location /monitor/ { proxy_pass http://172.25.133.218:3001; }
+location /monitor/ { proxy_pass http://10.0.0.13:3001; }
 ```
 
 因为 Grafana 开了 `serve_from_sub_path`，需要看到完整路径 `/monitor/...` 才能正确渲染。
@@ -127,7 +127,7 @@ InnoDB 下它会先 `START TRANSACTION WITH CONSISTENT SNAPSHOT`，基于 MVCC �
 | `host` | **Redis + 哨兵** | 哨兵模式必须让客户端拿到"真实可达的地址"。桥接网络里哨兵返回的是容器内网 IP，客户端拿到也连不上 |
 | `none` | 未使用 | — |
 
-MySQL 虽然用 bridge，但端口只绑内网 IP（`172.25.133.218:3306`），不对公网开放。
+MySQL 虽然用 bridge，但端口只绑内网 IP（`10.0.0.13:3306`），不对公网开放。
 
 **Q6. 容器里进程是 PID 1 会有什么问题？**
 
@@ -243,7 +243,7 @@ PID 1 且没监听 SIGTERM，`docker stop` 发的 SIGTERM 会被直接丢掉，�
 
 ```bash
 curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/api/health/ready   # app 本机
-curl -s -o /dev/null -w "%{http_code}" http://172.25.133.216:3000/...          # 内网
+curl -s -o /dev/null -w "%{http_code}" http://10.0.0.11:3000/...          # 内网
 curl -s -o /dev/null -w "%{http_code}" https://域名/...                        # 公网
 ```
 
@@ -471,7 +471,7 @@ docker exec -i mysql mysql -uroot -p"$PW" -e "SHOW REPLICA STATUS\G" | \
   grep -E "Running|Seconds_Behind|Last_Error"
 
 # VIP 在哪台
-ip -br a | grep 172.25.133.100
+ip -br a | grep 10.0.0.100
 systemctl status keepalived
 
 # 告警规则校验 / 规则单测
