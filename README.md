@@ -1,5 +1,12 @@
 # 佳屿商城 · 多商家电商平台
 
+![Node.js](https://img.shields.io/badge/Node.js-22-3C873A?logo=node.js&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-8.0-4479A1?logo=mysql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-7.x-DC382D?logo=redis&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![tests](https://img.shields.io/badge/tests-149%20passed-success)
+![license](https://img.shields.io/badge/license-MIT-blue)
+
 一个可直接运行的 **B2C 多商家**电商平台：客户端商城、商家工作台、平台管理端三套前端各自独立，覆盖「浏览 → 搜索筛选 → 商品详情 → 购物车 → 结算下单 → 支付 → 订单/售后 → 评价」完整交易闭环，以及「商家入驻 → 上新 → 发货 → 售后处理」的商家经营闭环。
 
 | 端 | 入口 | 谁在用 | 能做什么 |
@@ -13,6 +20,43 @@
 - 数据库：**MySQL 8**（连接池，真事务与行锁）
 - 缓存：**Redis**（可降级为内存，连不上不影响可用性）
 - 商品图：**40 件商品 × 3 个角度实拍图 + 列表缩略图**，本地托管无外网依赖；商家上新时由服务端动态生成占位图
+
+---
+
+## 界面预览
+
+| 客户端商城 `/` | 商家工作台 `/merchant/` | 平台管理端 `/admin/` |
+|:--:|:--:|:--:|
+| <img src="docs/screenshots/home.svg" width="260" alt="客户端商城首页"> | <img src="docs/screenshots/merchant.svg" width="260" alt="商家工作台"> | <img src="docs/screenshots/admin.svg" width="260" alt="平台管理端"> |
+| 逛、搜、筛、购、评价、售后 | 本店商品 / 订单 / 售后 / 经营数据 | 全站数据、商家审核、全站商品与订单 |
+
+> 三张是**页面结构示意（黑白线稿）**，不是像素级截图 —— 实际界面由原生 HTML/CSS 实现，`npm start` 后即可看到。
+> 想换成真实截图：把图片放进 `docs/screenshots/`，再把上面 `<img>` 的 `src` 指过去即可。
+
+## 三分钟跑起来
+
+```bash
+# 1. 建库（只需一次，需本机有 MySQL 8）
+mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS jiayu DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
+
+# 2. 装依赖 + 初始化：建表 + 40 件商品 / 180 个 SKU / 160 条评价
+npm install && npm run reset
+
+# 3. 启动，一个进程同时提供三端
+npm start        # http://localhost:3000/
+```
+
+| 端 | 地址 |
+|---|---|
+| 客户端商城 | http://localhost:3000/ |
+| 商家工作台 | http://localhost:3000/merchant/ |
+| 平台管理端 | http://localhost:3000/admin/ |
+
+没有 Redis 也能跑（`CACHE_DRIVER=memory`）；完整环境变量、Docker、双机高可用见
+[四、快速开始](#四快速开始) 与 [八、部署](#八部署)。
+
+> **工程侧**（流水线、失败回滚、12 个踩坑记录、生产级差距清单）单独放在
+> [**cicd-playbook**](https://github.com/xuanjiu1/cicd-playbook) —— 那个仓库讲的是「怎么把它持续交付出去」。
 
 ---
 
