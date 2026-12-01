@@ -25,13 +25,18 @@
 
 ## 界面预览
 
-| 客户端商城 `/` | 商家工作台 `/merchant/` | 平台管理端 `/admin/` |
-|:--:|:--:|:--:|
-| <img src="docs/screenshots/home.svg" width="260" alt="客户端商城首页"> | <img src="docs/screenshots/merchant.svg" width="260" alt="商家工作台"> | <img src="docs/screenshots/admin.svg" width="260" alt="平台管理端"> |
-| 逛、搜、筛、购、评价、售后 | 本店商品 / 订单 / 售后 / 经营数据 | 全站数据、商家审核、全站商品与订单 |
+**客户端商城** `/` —— 类目导航 · 轮播 · 百亿补贴 · 限时秒杀 · 领券中心
 
-> 三张是**页面结构示意（黑白线稿）**，不是像素级截图 —— 实际界面由原生 HTML/CSS 实现，`npm start` 后即可看到。
-> 想换成真实截图：把图片放进 `docs/screenshots/`，再把上面 `<img>` 的 `src` 指过去即可。
+<img src="docs/screenshots/home.jpg" alt="客户端商城首页" width="100%">
+
+**商家工作台** `/merchant/` 与 **平台管理端** `/admin/`
+
+| 商家工作台 | 平台管理端 |
+|:--:|:--:|
+| <img src="docs/screenshots/merchant.png" width="400" alt="商家工作台·经营分析"> | <img src="docs/screenshots/admin.png" width="400" alt="平台管理端·平台看板"> |
+| 经营分析：成交趋势、客单价、退款率、热销 Top 3 | 平台看板：GMV、待发货、热销 Top 5、成交品类占比 |
+
+> 截图取自实际运行的实例，数据为种子数据（40 件商品 / 180 个 SKU / 160 条评价）。
 
 ## 三分钟跑起来
 
