@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>佳屿商城 · 标准 CI/CD 执行清单</title>
+<style>
+  :root{
+    --bg:#f4f4f1;
+    --card:#fff;
+    --ink:#1b1b19;
+    --ink2:#56534d;
+    --ink3:#8b877e;
+    --line:#e2e0d9;
+    --line2:#f0efea;
+    --accent:#1f5f46;
+    --accent-bg:#e9f3ed;
+    --next:#b0741a;
+    --next-bg:#fbf2e0;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:14px;line-height:1.62;padding:0 16px 80px;
+  }
+  .wrap{max-width:900px;margin:0 auto}
+
+  /* ---------- 顶部吸顶进度 ---------- */
+  .topbar{
+    position:sticky;top:0;z-index:50;background:rgba(244,244,241,.94);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--line);
+    margin:0 -16px 22px;padding:14px 16px 12px;
+  }
+  .topbar-in{max-width:900px;margin:0 auto}
+  .tb-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .tb-title{font-size:15px;font-weight:650;letter-spacing:-.01em;flex:1;min-width:180px}
+  .tb-title small{display:block;font-weight:400;font-size:11.5px;color:var(--ink3);letter-spacing:0}
+  .tb-pct{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+  .tb-pct span{font-size:12px;color:var(--ink3);font-weight:400;margin-left:4px}
+  .tb-reset{
+    font-size:11.5px;color:var(--ink3);background:#fff;border:1px solid var(--line);
+    border-radius:6px;padding:4px 10px;cursor:pointer;font-family:inherit;
+  }
+  .tb-reset:hover{color:var(--ink);border-color:#cfccc3}
+  .bar{height:6px;background:#e7e5df;border-radius:99px;overflow:hidden;margin-top:10px}
+  .bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .28s ease}
+
+  /* ---------- 阶段 ---------- */
+  section{margin-bottom:16px}
+  .phead{
+    display:flex;align-items:center;gap:10px;padding:10px 4px 8px;
+    position:sticky;top:92px;background:var(--bg);z-index:20;
+  }
+  .pnum{
+    width:24px;height:24px;flex:0 0 24px;border-radius:6px;
+    background:#bdb9b0;color:#fff;font-size:12px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;
+    transition:background .2s;
+  }
+  section.alldone .pnum{background:var(--accent)}
+  .ptitle{font-size:14.5px;font-weight:650;flex:1}
+  .ptitle em{font-style:normal;font-weight:400;color:var(--ink3);font-size:12px;margin-left:8px}
+  .pcount{font-size:11.5px;color:var(--ink3);font-variant-numeric:tabular-nums}
+
+  .plist{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .item{border-bottom:1px solid var(--line2);padding:11px 14px}
+  .item:last-child{border-bottom:none}
+  .item.next{background:linear-gradient(90deg,var(--next-bg),#fff 65%);box-shadow:inset 3px 0 0 var(--next)}
+  .irow{display:flex;gap:10px;align-items:flex-start}
+  input[type=checkbox]{
+    appearance:none;-webkit-appearance:none;flex:0 0 17px;
+    width:17px;height:17px;margin-top:3px;border:1.5px solid #cfccc3;
+    border-radius:5px;cursor:pointer;position:relative;background:#fff;transition:.15s;
+  }
+  input[type=checkbox]:hover{border-color:var(--accent)}
+  input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
+  input[type=checkbox]:checked::after{
+    content:"";position:absolute;left:4px;top:1px;width:5px;height:9px;
+    border:solid #fff;border-width:0 2px 2px 0;transform:rotate(42deg);
+  }
+  .ibody{flex:1;min-width:0}
+  .iname{font-size:13.5px;cursor:pointer;user-select:none}
+  .item.done .iname{color:var(--ink3);text-decoration:line-through;text-decoration-color:#c9c5bb}
+  .iverify{font-size:11.5px;color:var(--ink3);margin-top:2px}
+  .iverify b{color:var(--ink2);font-weight:500}
+  .tagnext{
+    display:none;font-size:10.5px;color:var(--next);background:var(--next-bg);
+    border:1px solid #f0dfbc;border-radius:99px;padding:0 7px;margin-left:6px;
+    vertical-align:1px;font-weight:500;
+  }
+  .item.next .tagnext{display:inline}
+
+  details{margin-top:8px}
+  details summary{
+    font-size:11.5px;color:var(--ink3);cursor:pointer;list-style:none;
+    display:inline-flex;align-items:center;gap:4px;user-select:none;
+  }
+  details summary::-webkit-details-marker{display:none}
+  details summary::before{content:"▸";font-size:9px;transition:transform .15s}
+  details[open] summary::before{transform:rotate(90deg)}
+  details summary:hover{color:var(--accent)}
+  pre{
+    margin-top:7px;background:#faf9f6;border:1px solid #eae8e2;border-radius:7px;
+    padding:10px 12px;overflow-x:auto;font-family:var(--mono);font-size:11.5px;
+    line-height:1.75;color:#33302b;
+  }
+  pre .c{color:#9a958b}
+  code{font-family:var(--mono);font-size:11.5px;background:#f1efea;border-radius:4px;padding:0 4px;color:#3c3934}
+
+  .note{
+    background:#fff;border:1px solid var(--line);border-left:3px solid var(--next);
+    border-radius:8px;padding:11px 14px;margin-bottom:18px;font-size:12.5px;color:var(--ink2);
+  }
+  .note b{color:var(--ink)}
+  footer{margin-top:26px;font-size:11.5px;color:var(--ink3);line-height:1.9}
+  @media(max-width:620px){
+    .phead{top:96px}
+    pre{font-size:10.5px}
+    .tb-title small{display:none}
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="topbar-in">
+    <div class="tb-row">
+      <div class="tb-title">标准 CI/CD 执行清单<small>佳屿商城 · 2026-11-29 重建 · 点击方框标记完成，自动保存</small></div>
+      <div class="tb-pct" id="pct">0<span>%</span></div>
+      <button class="tb-reset" id="reset">重置</button>
+    </div>
+    <div class="bar"><i id="bar"></i></div>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <div class="note">
+    <b>新机器地址</b>：CI 机 <code>203.0.113.10</code> / 内网 <code>10.0.1.11</code>（4C8）｜ 业务机 <code>203.0.113.20</code> / 内网 <code>10.0.1.12</code>（2C4）<br>
+    <b>本地资产</b>：<code>D:/jiayu-backup/</code> 六件套，sha256 已校验通过，数据 <code>16 / 40 / 3 / 160</code>
+  </div>
+
+  <!-- ================= P0 ================= -->
+  <section data-phase="p0">
+    <div class="phead"><div class="pnum">0</div>
+      <div class="ptitle">基础环境<em>两台机器能跑容器、能互相访问</em></div>
+      <div class="pcount"><span class="pc">0</span>/5</div>
+    </div>
+    <div class="plist">
+
+      <div class="item">
+        <div class="irow"><input type="checkbox" checked>
+          <div class="ibody"><div class="iname">两台 ECS 已创建<span class="tagnext">下一步</span></div>
+            <div class="iverify">CI 机 4C8 <code>10.0.1.11</code>｜业务机 2C4 <code>10.0.1.12</code>，都在香港 D</div>
+          </div></div>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">建安全组 sg-ci（CI 机）</div>
+            <div class="iverify">入方向 5 条：22 / 8000 / 8080 / 8081 → 本人 IP；8000 / 8081 → <code>10.0.1.0/24</code></div>
+          </div></div>
+        <details><summary>规则明细</summary><pre><span class="c"># 只对你自己 IP 开放（查自己 IP：浏览器搜「我的IP」）</span>
+TCP 22     源 你的IP/32        <span class="c">SSH 管理</span>
+TCP 8000   源 你的IP/32        <span class="c">GitLab 网页</span>
+TCP 8080   源 你的IP/32        <span class="c">Jenkins 网页</span>
+
+<span class="c"># 对内网开放（业务机要访问）</span>
+TCP 8000   源 10.0.1.0/24  <span class="c">业务机 clone 代码</span>
+TCP 8081   源 10.0.1.0/24  <span class="c">业务机 docker pull 镜像</span>
+TCP 8081   源 你的IP/32        <span class="c">你自己 push 测试</span>
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">建安全组 sg-app（业务机）</div>
+            <div class="iverify">80/443 对公网；22 只对本人 IP + CI 机内网</div>
+          </div></div>
+        <details><summary>规则明细</summary><pre>TCP 80     源 0.0.0.0/0           <span class="c">网站对外</span>
+TCP 443    源 0.0.0.0/0           <span class="c">HTTPS</span>
+TCP 22     源 你的IP/32           <span class="c">你自己登录</span>
+TCP 22     源 10.0.1.11/32   <span class="c">Jenkins 部署时 SSH 进来</span>
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">两台装 Docker + compose 插件</div>
+            <div class="iverify">验收：<code>docker compose version</code> 输出 v2.x</div>
+          </div></div>
+        <details><summary>命令（两台都执行）</summary><pre>curl -fsSL https://get.docker.com | sh
+systemctl enable --now docker
+docker compose version
+<span class="c"># 若报 'compose' is not a docker command：</span>
+apt install -y docker-compose-plugin  <span class="c"># 或 dnf install -y docker-compose-plugin</span>
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">配 swap + 验证内网互通</div>
+            <div class="iverify">CI 机 4G swap、业务机 2G；业务机能 curl 到 CI 机 8000</div>
+          </div></div>
+        <details><summary>命令</summary><pre><span class="c"># 两台按规格加 swap（CI 用 4G，业务机把 4G 改成 2G）</span>
+fallocate -l 4G /swapfile &amp;&amp; chmod 600 /swapfile &amp;&amp; mkswap /swapfile &amp;&amp; swapon /swapfile
+echo "/swapfile none swap sw 0 0" &gt;&gt; /etc/fstab
+free -h
+
+<span class="c"># 在业务机上验证内网（此时会 refused，只要不是 timeout 就说明网络通）</span>
+curl -I --connect-timeout 5 http://10.0.1.11:8000
+</pre></details>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ================= P1 ================= -->
+  <section data-phase="p1">
+    <div class="phead"><div class="pnum">1</div>
+      <div class="ptitle">GitLab<em>代码进仓库，这是后面所有环节的源头</em></div>
+      <div class="pcount"><span class="pc">0</span>/5</div>
+    </div>
+    <div class="plist">
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">CI 机启动 GitLab</div>
+            <div class="iverify">验收：<code>curl -I :8000</code> 返回 302 或 200</div>
+          </div></div>
+        <details><summary>命令（CI 机，约 10–20 分钟）</summary><pre>mkdir -p /srv/gitlab/{config,logs,data}
+
+docker run -d --name gitlab --hostname gitlab.local \
+  -p 8000:80 -p 2222:22 --restart always --shm-size 256m \
+  -v /srv/gitlab/config:/etc/gitlab \
+  -v /srv/gitlab/logs:/var/log/gitlab \
+  -v /srv/gitlab/data:/var/opt/gitlab \
+  gitlab/gitlab-ce:latest
+
+<span class="c"># 等它起来，反复执行直到返回 302</span>
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">取初始密码并登录</div>
+            <div class="iverify">用户名 <code>root</code>，密码从容器里读；该文件 24 小时后自动删除</div>
+          </div></div>
+        <details><summary>命令</summary><pre>docker exec gitlab grep 'Password:' /etc/gitlab/initial_root_password
+<span class="c"># 浏览器打开 http://203.0.113.10:8000</span>
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">建 Personal Access Token</div>
+            <div class="iverify">头像 → Edit profile → Access Tokens，勾 <code>api</code> <code>read_repository</code> <code>write_repository</code></div>
+          </div></div>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">建空项目 jiayu-mall</div>
+            <div class="iverify">New project → Create blank project，<b>不要勾</b> Initialize with README</div>
+          </div></div>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">本地推送代码到 GitLab</div>
+            <div class="iverify">验收：GitLab 网页能看到代码和提交记录</div>
+          </div></div>
+        <details><summary>命令（本地 Windows）</summary><pre>cd /c/Users/wjl/WorkBuddy/佳屿商城
+git remote add gitlab http://203.0.113.10:8000/root/jiayu-mall.git
+git push gitlab public-release:main
+<span class="c"># 用户名 root，密码填上一步的 Access Token（不是登录密码）</span>
+</pre></details>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ================= P2 ================= -->
+  <section data-phase="p2">
+    <div class="phead"><div class="pnum">2</div>
+      <div class="ptitle">代码与数据<em>业务机拿到代码、配置、证书和数据库</em></div>
+      <div class="pcount"><span class="pc">0</span>/6</div>
+    </div>
+    <div class="plist">
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">上传数据包与证书</div>
+            <div class="iverify">这两个 GitLab 里没有，只能从本地传；代码走 clone 不用传</div>
+          </div></div>
+        <details><summary>命令（本地 Windows）</summary><pre>scp /d/jiayu-backup/jiayu-2026-11-28.sql.gz /d/jiayu-backup/certs-node1.tar.gz root@203.0.113.20:/opt/
+<span class="c"># 传完在业务机确认：ls -lh /opt/*.gz</span>
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">业务机 clone 代码（走内网）</div>
+            <div class="iverify">验收：<code>ls /opt/jiayu</code> 能看到 <code>docker-compose.yml</code></div>
+          </div></div>
+        <details><summary>命令</summary><pre><span class="c"># 用内网地址 10.0.1.11，不走公网、不占带宽</span>
+cd /opt &amp;&amp; git clone http://10.0.1.11:8000/root/jiayu-mall.git jiayu
+cd /opt/jiayu &amp;&amp; ls
+
+<span class="c"># 想免去每次输 token：</span>
+git config --global credential.helper store
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">写 .env（7 个键）</div>
+            <div class="iverify">单机不需要 MYSQL_READ_HOSTS / UPLOADS_PEER / PRIVATE_IP / UPSTREAM_FILE 之外的双机项</div>
+          </div></div>
+        <details><summary>命令</summary><pre>openssl rand -hex 32   <span class="c"># 生成 MALL_SECRET，复制输出</span>
+
+cat &gt; /opt/jiayu/.env &lt;&lt;'EOF'
+MALL_SECRET=粘贴上一步的64位
+MYSQL_ROOT_PASSWORD=自己定一个强口令
+MYSQL_PASSWORD=自己定一个强口令
+MYSQL_USER=jiayu
+MYSQL_DATABASE=jiayu
+HTTP_PORT=80
+APP_IMAGE=jiayu-mall:latest
+EOF
+chmod 600 /opt/jiayu/.env &amp;&amp; cat /opt/jiayu/.env
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">证书落到 /data/certs/jiayu</div>
+            <div class="iverify">缺证书 nginx 直接启动失败（不是警告），务必先放</div>
+          </div></div>
+        <details><summary>命令</summary><pre>mkdir -p /data/certs/jiayu
+tar -xzf /opt/certs-node1.tar.gz -C /tmp
+cp /tmp/certs/jiayu/fullchain.pem /tmp/certs/jiayu/privkey.pem /data/certs/jiayu/
+chmod 600 /data/certs/jiayu/privkey.pem
+ls -l /data/certs/jiayu/
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">起 MySQL + Redis 并等 healthy</div>
+            <div class="iverify">验收：<code>docker compose ps</code> 两个都是 healthy</div>
+          </div></div>
+        <details><summary>命令</summary><pre>cd /opt/jiayu
+docker compose up -d mysql redis
+sleep 25 &amp;&amp; docker compose ps
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">导数据并对基线</div>
+            <div class="iverify">必须回 <code>16　40　3　160</code>，对不上不要往下走</div>
+          </div></div>
+        <details><summary>命令（注意 <b>-T</b> 不能少）</summary><pre>gzip -dc /opt/jiayu-2026-11-28.sql.gz | docker compose exec -T mysql mysql -uroot -p'你的ROOT密码'
+
+docker compose exec mysql mysql -uroot -p'你的ROOT密码' -N -e \
+  "SELECT (SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM products),(SELECT COUNT(*) FROM orders),(SELECT COUNT(*) FROM reviews)" jiayu
+</pre></details>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ================= P3 ================= -->
+  <section data-phase="p3">
+    <div class="phead"><div class="pnum">3</div>
+      <div class="ptitle">站点上线<em>这是后面 CD 的部署目标，必须先有</em></div>
+      <div class="pcount"><span class="pc">0</span>/4</div>
+    </div>
+    <div class="plist">
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">构建 app 镜像（首次本地）</div>
+            <div class="iverify">后续 CD 打通后改为从仓库 pull，这次只是铺底</div>
+          </div></div>
+        <details><summary>命令</summary><pre>cd /opt/jiayu
+docker compose build app
+docker images | grep jiayu
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">起 app 容器</div>
+            <div class="iverify">验收：<code>docker compose ps</code> 里 app 是 healthy（启动需 40 秒左右）</div>
+          </div></div>
+        <details><summary>命令</summary><pre>docker compose up -d app
+sleep 45 &amp;&amp; docker compose ps
+docker compose logs app --tail=30
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">起 nginx（单机要改 upstream）</div>
+            <div class="iverify">默认 upstream 指向双机内网 IP，单机必须改成 <code>upstream.conf</code></div>
+          </div></div>
+        <details><summary>命令</summary><pre>echo "UPSTREAM_FILE=upstream.conf" &gt; /opt/jiayu/deploy/nginx/.env
+cd /opt/jiayu/deploy/nginx
+docker compose up -d
+docker compose ps &amp;&amp; docker logs nginx --tail=20
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">★ 验收：浏览器能打开并登录</div>
+            <div class="iverify">首页有商品图、能登录、订单列表有 3 条 —— 这一条不过，后面全白做</div>
+          </div></div>
+        <details><summary>命令</summary><pre>curl -I http://127.0.0.1/
+curl -s http://127.0.0.1/api/health/ready
+
+<span class="c"># 浏览器打开 http://203.0.113.20</span>
+<span class="c"># 账号：13875524072 / 123456</span>
+</pre></details>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ================= P4 ================= -->
+  <section data-phase="p4">
+    <div class="phead"><div class="pnum">4</div>
+      <div class="ptitle">镜像仓库<em>CI 与 CD 之间的中转站</em></div>
+      <div class="pcount"><span class="pc">0</span>/3</div>
+    </div>
+    <div class="plist">
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">起 registry:2（CI 机）</div>
+            <div class="iverify">5 分钟、100M 内存；想用 Harbor 就换离线包，多花 25 分钟和 2G 内存</div>
+          </div></div>
+        <details><summary>命令</summary><pre>docker run -d --name registry -p 8081:5000 --restart always \
+  -v /srv/registry:/var/lib/registry registry:2
+
+curl http://127.0.0.1:8081/v2/_catalog
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">两台配 insecure-registries</div>
+            <div class="iverify">仓库走 HTTP，Docker 默认不信任；<b>两台都要改</b>并重启 docker</div>
+          </div></div>
+        <details><summary>命令（两台都执行）</summary><pre>cat &gt; /etc/docker/daemon.json &lt;&lt;'EOF'
+{ "insecure-registries": ["10.0.1.11:8081"] }
+EOF
+systemctl restart docker
+docker info | grep -A2 "Insecure Registries"
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">验证 push / pull 通</div>
+            <div class="iverify">业务机能从 CI 机拉到镜像，这是 CD 的物理前提</div>
+          </div></div>
+        <details><summary>命令</summary><pre><span class="c"># 业务机执行</span>
+docker pull hello-world
+docker tag hello-world 10.0.1.11:8081/jiayu/hello:test
+docker push 10.0.1.11:8081/jiayu/hello:test
+docker rmi 10.0.1.11:8081/jiayu/hello:test
+docker pull 10.0.1.11:8081/jiayu/hello:test   <span class="c"># 能拉回来就通了</span>
+</pre></details>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ================= P5 ================= -->
+  <section data-phase="p5">
+    <div class="phead"><div class="pnum">5</div>
+      <div class="ptitle">持续集成 CI<em>提交代码自动出镜像</em></div>
+      <div class="pcount"><span class="pc">0</span>/7</div>
+    </div>
+    <div class="plist">
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">main 分支保护</div>
+            <div class="iverify">Settings → Repository → Protected branches；勾选「流水线成功才允许合并」</div>
+          </div></div>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">启动 Jenkins（CI 机）</div>
+            <div class="iverify">验收：网页能打开并装完推荐插件</div>
+          </div></div>
+        <details><summary>命令</summary><pre>mkdir -p /srv/jenkins &amp;&amp; chown 1000:1000 /srv/jenkins
+
+docker run -d --name jenkins -p 8080:8080 -p 50000:50000 --restart always \
+  -v /srv/jenkins:/var/jenkins_home \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v $(which docker):/usr/bin/docker \
+  jenkins/jenkins:lts-jdk17
+
+docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">装 3 个插件</div>
+            <div class="iverify">GitLab / Docker Pipeline / SSH Agent</div>
+          </div></div>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">配 3 个凭证</div>
+            <div class="iverify">gitlab-token、registry-cred、deploy-ssh-key；<b>不要写进 Jenkinsfile</b></div>
+          </div></div>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">Stage ① Lint + ② Test</div>
+            <div class="iverify">复用仓库已有的 <code>api-test.js</code>/<code>e2e.js</code>，不用新写测试</div>
+          </div></div>
+        <details><summary>Jenkinsfile 片段</summary><pre>stage('Lint') { steps { sh 'node --check server/index.js' } }
+stage('Test') { steps { sh 'node scripts/api-test.js' } }
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">Stage ③④⑤ Build + Scan + Push</div>
+            <div class="iverify">tag 用 <code>${GIT_COMMIT:0:7}</code>，禁止 latest；验收：仓库里出现该 tag</div>
+          </div></div>
+        <details><summary>Jenkinsfile 片段</summary><pre>environment {
+  REGISTRY = '10.0.1.11:8081'
+  IMAGE    = "${REGISTRY}/jiayu/jiayu-mall:${env.GIT_COMMIT.take(7)}"
+}
+stage('Build') { steps { sh 'docker build -t $IMAGE .' } }
+stage('Scan')  { steps { sh 'trivy image --exit-code 1 --severity HIGH,CRITICAL $IMAGE' } }
+stage('Push')  {
+  steps {
+    withCredentials([usernamePassword(credentialsId:'registry-cred',
+      usernameVariable:'RU', passwordVariable:'RP')]) {
+      sh 'echo $RP | docker login $REGISTRY -u $RU --password-stdin'
+      sh 'docker push $IMAGE'
+    }
+  }
+}
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">webhook 自动触发</div>
+            <div class="iverify">GitLab Push 事件 → Jenkins；两边 Secret token 一致</div>
+          </div></div>
+        <details><summary>命令（在 CI 机上验证 Jenkins 能访问 GitLab）</summary><pre>docker exec jenkins curl -s -o /dev/null -w "%{http_code}\n" http://10.0.1.11:8000
+</pre></details>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ================= P6 ================= -->
+  <section data-phase="p6">
+    <div class="phead"><div class="pnum">6</div>
+      <div class="ptitle">持续部署 CD<em>推代码就上线，失败能自动退回</em></div>
+      <div class="pcount"><span class="pc">0</span>/6</div>
+    </div>
+    <div class="plist">
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">业务机写 deploy.sh</div>
+            <div class="iverify">改 APP_IMAGE → pull → up → 健康检查，失败返回非 0 让 Jenkins 感知</div>
+          </div></div>
+        <details><summary>脚本内容</summary><pre>cat &gt; /opt/jiayu/deploy.sh &lt;&lt;'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+IMAGE="$1"
+cd /opt/jiayu
+sed -i "s#^APP_IMAGE=.*#APP_IMAGE=${IMAGE}#" .env
+docker compose pull app
+docker compose up -d --no-deps app
+sleep 8
+code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1/api/health/ready || true)
+if [ "$code" != "200" ]; then echo "健康检查失败: $code" &gt;&amp;2; exit 1; fi
+echo "部署成功: $IMAGE"
+EOF
+chmod +x /opt/jiayu/deploy.sh
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">Jenkins → 业务机 SSH 免密</div>
+            <div class="iverify">私钥进 Jenkins 凭证，公钥进业务机 authorized_keys</div>
+          </div></div>
+        <details><summary>命令（业务机上生成，公钥留本机，私钥给 Jenkins）</summary><pre>ssh-keygen -t ed25519 -f ~/.ssh/jenkins_deploy -N ""
+cat ~/.ssh/jenkins_deploy.pub &gt;&gt; ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+cat ~/.ssh/jenkins_deploy   <span class="c"># 整段复制到 Jenkins 凭证</span>
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">Stage ⑥ 部署 staging</div>
+            <div class="iverify">Jenkins 通过 ssh 调用 <code>deploy.sh &lt;sha&gt;</code>，健康检查通过才算成功</div>
+          </div></div>
+        <details><summary>Jenkinsfile 片段</summary><pre>stage('Deploy') {
+  steps {
+    sshagent(['deploy-ssh-key']) {
+      sh "ssh -o StrictHostKeyChecking=no root@10.0.1.12 '/opt/jiayu/deploy.sh ${IMAGE}'"
+    }
+  }
+}
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">失败自动回滚到上一个 sha</div>
+            <div class="iverify">部署成功时把 tag 写进 <code>last_good_tag.txt</code>，失败时读出来回退</div>
+          </div></div>
+        <details><summary>思路</summary><pre><span class="c"># deploy.sh 末尾追加：</span>
+echo "$IMAGE" &gt; /opt/jiayu/last_good_tag.txt
+
+<span class="c"># 回滚时：</span>
+/opt/jiayu/deploy.sh "$(cat /opt/jiayu/last_good_tag.txt)"
+
+<span class="c"># 关键：回滚 = 换个 tag 重启，不重新构建，10 秒内完成</span>
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">生产门禁（人工确认）</div>
+            <div class="iverify">Jenkins <code>input</code> 步骤，页面点「确认部署」才继续 —— 等价于审批</div>
+          </div></div>
+        <details><summary>Jenkinsfile 片段</summary><pre>stage('Approve') {
+  steps { input message: '确认部署到生产？', ok: '确认' }
+}
+</pre></details>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">钉钉通知</div>
+            <div class="iverify">成功/失败/回滚都推，带 commit 摘要、耗时、镜像 tag</div>
+          </div></div>
+        <details><summary>命令</summary><pre>post {
+  success { sh 'curl -s -H "Content-Type: application/json" -d "{\"msgtype\":\"text\",\"text\":{\"content\":\"部署成功 ${IMAGE}\"}}" 你的钉钉webhook' }
+  failure { sh '...同样格式，内容写失败与回滚...' }
+}
+</pre></details>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ================= P7 ================= -->
+  <section data-phase="p7">
+    <div class="phead"><div class="pnum">7</div>
+      <div class="ptitle">验收与演练<em>没验证过的能力等于没有</em></div>
+      <div class="pcount"><span class="pc">0</span>/3</div>
+    </div>
+    <div class="plist">
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">端到端：改一行文案 → push → 自动上线</div>
+            <div class="iverify">5 分钟内线上生效，Jenkins 三段全绿</div>
+          </div></div>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">★ 故意推坏镜像，验证自动回滚</div>
+            <div class="iverify">整条路线最重要的一次演练，不做这一步就别说「我有 CD」</div>
+          </div></div>
+      </div>
+
+      <div class="item">
+        <div class="irow"><input type="checkbox">
+          <div class="ibody"><div class="iname">DORA 四指标记一笔</div>
+            <div class="iverify">部署次数 / 前置时间 / 失败次数 / 恢复耗时，写在 README 里</div>
+          </div></div>
+      </div>
+
+    </div>
+  </section>
+
+  <footer>
+    <b>数据基线</b> 16 用户 / 40 商品 / 3 订单 / 160 评价　·　<b>账号</b> 13875524072 / 123456<br>
+    <b>参考文档</b> docs/ci-cd-plan.md（命令细节）· docs/cicd-standard.md（标准与差距）<br>
+    <b>勾选记录</b> 保存在浏览器本地，换浏览器或清缓存会丢
+  </footer>
+
+</div>
+
+<script>
+(function(){
+  var KEY = 'jiayu-cicd-1129';
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('input[type=checkbox]'));
+  var saved = [];
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch(e) { saved = []; }
+
+  boxes.forEach(function(b, i){ if (saved[i]) b.checked = true; });
+
+  function refresh(){
+    var total = boxes.length, done = 0;
+
+    document.querySelectorAll('section').forEach(function(sec){
+      var bs = sec.querySelectorAll('input[type=checkbox]');
+      var d = 0;
+      bs.forEach(function(b){ if (b.checked) d++; });
+      done += d;
+      sec.querySelector('.pc').textContent = d;
+      sec.classList.toggle('alldone', d === bs.length);
+    });
+
+    var pct = total ? Math.round(done / total * 100) : 0;
+    document.getElementById('pct').innerHTML = pct + '<span>%</span> (' + done + '/' + total + ')';
+    document.getElementById('bar').style.width = pct + '%';
+
+    // 标出第一个未完成项
+    document.querySelectorAll('.item').forEach(function(it){ it.classList.remove('next'); });
+    var first = null;
+    document.querySelectorAll('.item').forEach(function(it){
+      var b = it.querySelector('input[type=checkbox]');
+      if (first === null && b && !b.checked) first = it;
+    });
+    if (first) first.classList.add('next');
+
+    // 已完成的条目加样式
+    document.querySelectorAll('.item').forEach(function(it){
+      var b = it.querySelector('input[type=checkbox]');
+      it.classList.toggle('done', !!(b && b.checked));
+    });
+  }
+
+  boxes.forEach(function(b){
+    b.addEventListener('change', function(){
+      try { localStorage.setItem(KEY, JSON.stringify(boxes.map(function(x){ return x.checked; }))); } catch(e){}
+      refresh();
+    });
+  });
+
+  // 点标题也能勾
+  document.querySelectorAll('.iname').forEach(function(name){
+    name.addEventListener('click', function(){
+      var b = name.closest('.item').querySelector('input[type=checkbox]');
+      if (b) { b.checked = !b.checked; b.dispatchEvent(new Event('change')); }
+    });
+  });
+
+  document.getElementById('reset').addEventListener('click', function(){
+    if (!confirm('清空所有勾选记录？')) return;
+    boxes.forEach(function(b){ b.checked = false; });
+    try { localStorage.removeItem(KEY); } catch(e){}
+    refresh();
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>

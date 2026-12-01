@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>佳屿商城 · CI/CD 落地进度表</title>
+<style>
+  :root{
+    --bg:#f5f5f2;
+    --card:#ffffff;
+    --ink:#1c1c1a;
+    --ink-2:#55534e;
+    --ink-3:#8b8880;
+    --line:#e3e1db;
+    --done:#1f5f46;
+    --doing:#a8761f;
+    --todo:#9aa0a6;
+    --done-bg:#e8f2ec;
+    --doing-bg:#faf1de;
+    --todo-bg:#f2f2f0;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:14px;line-height:1.6;padding:32px 20px 64px;
+  }
+  .wrap{max-width:1080px;margin:0 auto}
+
+  /* ---------- 头部 ---------- */
+  header{margin-bottom:28px}
+  .eyebrow{font-size:12px;letter-spacing:.14em;color:var(--ink-3);text-transform:uppercase;margin-bottom:8px}
+  h1{font-size:26px;font-weight:650;letter-spacing:-.01em;margin-bottom:6px}
+  .sub{color:var(--ink-2);font-size:13.5px}
+
+  /* ---------- 总览 ---------- */
+  .overview{
+    background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:20px 22px;margin-bottom:22px;
+  }
+  .ov-top{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+  .ov-pct{font-size:32px;font-weight:650;letter-spacing:-.02em;line-height:1}
+  .ov-pct span{font-size:14px;font-weight:400;color:var(--ink-3);margin-left:6px}
+  .ov-meta{font-size:12.5px;color:var(--ink-3)}
+  .bar{height:8px;background:#ecebe7;border-radius:99px;overflow:hidden;display:flex}
+  .bar i{display:block;height:100%}
+  .bar .b-done{background:var(--done)}
+  .bar .b-doing{background:var(--doing)}
+  .legend{display:flex;gap:18px;margin-top:12px;font-size:12px;color:var(--ink-3);flex-wrap:wrap}
+  .legend em{font-style:normal;display:inline-flex;align-items:center;gap:6px}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+
+  /* ---------- 阶段卡片 ---------- */
+  .phase{
+    background:var(--card);border:1px solid var(--line);border-radius:12px;
+    margin-bottom:14px;overflow:hidden;
+  }
+  .phase-head{
+    display:flex;align-items:center;gap:12px;
+    padding:14px 20px;border-bottom:1px solid var(--line);
+    background:linear-gradient(180deg,#fbfbf9,#ffffff);
+  }
+  .pnum{
+    width:26px;height:26px;flex:0 0 26px;border-radius:7px;
+    display:flex;align-items:center;justify-content:center;
+    font-size:12.5px;font-weight:650;color:#fff;background:var(--ink);
+  }
+  .phase.p-done .pnum{background:var(--done)}
+  .phase.p-doing .pnum{background:var(--doing)}
+  .phase.p-todo .pnum{background:#c9c6bf;color:#fff}
+  .ptitle{font-size:15px;font-weight:600;flex:1}
+  .ptitle small{display:block;font-size:12px;font-weight:400;color:var(--ink-3);margin-top:1px}
+  .pcount{font-size:12px;color:var(--ink-3);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+  /* ---------- 任务行 ---------- */
+  .task{
+    display:flex;align-items:flex-start;gap:10px;
+    padding:10px 20px;border-bottom:1px solid #f2f1ed;
+  }
+  .task:last-child{border-bottom:none}
+  .task:hover{background:#fcfcfa}
+  .tick{
+    width:16px;height:16px;flex:0 0 16px;margin-top:3px;border-radius:4px;
+    border:1.5px solid #d4d1ca;display:flex;align-items:center;justify-content:center;
+    font-size:10px;color:#fff;
+  }
+  .task.t-done .tick{background:var(--done);border-color:var(--done)}
+  .task.t-doing .tick{background:var(--doing);border-color:var(--doing)}
+  .tick::after{content:""}
+  .task.t-done .tick::after{content:"✓"}
+  .task.t-doing .tick::after{content:"·"}
+  .tbody{flex:1;min-width:0}
+  .tname{font-size:13.5px;color:var(--ink)}
+  .task.t-done .tname{color:var(--ink-2)}
+  .tnote{font-size:11.5px;color:var(--ink-3);margin-top:2px}
+  .badge{
+    font-size:11px;padding:2px 8px;border-radius:99px;white-space:nowrap;
+    font-weight:500;flex:0 0 auto;margin-top:1px;
+  }
+  .badge.b-done{background:var(--done-bg);color:var(--done)}
+  .badge.b-doing{background:var(--doing-bg);color:var(--doing)}
+  .badge.b-todo{background:var(--todo-bg);color:var(--ink-3)}
+  code{
+    font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    font-size:11px;background:#f4f3ef;border:1px solid #e8e6e0;
+    border-radius:4px;padding:0 4px;color:var(--ink-2);
+  }
+
+  /* ---------- 页脚 ---------- */
+  footer{margin-top:26px;font-size:12px;color:var(--ink-3);line-height:1.9}
+  footer b{color:var(--ink-2);font-weight:500}
+
+  @media (max-width:600px){
+    body{padding:20px 12px 40px}
+    h1{font-size:21px}
+    .phase-head{padding:12px 14px}
+    .task{padding:9px 14px}
+    .badge{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="eyebrow">Jayu Mall · Delivery Roadmap</div>
+    <h1>CI/CD 落地进度表</h1>
+    <div class="sub">目标：GitLab（代码）→ Jenkins（流水线）→ 镜像仓库 → ECS（部署目标），做到「改代码 → push → 5 分钟上线 → 可回滚」</div>
+  </header>
+
+  <div class="overview">
+    <div class="ov-top">
+      <div class="ov-pct">2<span>/ 38 项已完成</span></div>
+      <div class="ov-meta">已完成 <b>2</b> · 进行中 <b>1</b> · 待办 <b>35</b> ｜ 预计 21 小时 · 约 6 个工作日</div>
+    </div>
+    <div class="bar">
+      <i class="b-done" style="width:5.3%"></i>
+      <i class="b-doing" style="width:2.6%"></i>
+    </div>
+    <div class="legend">
+      <em><span class="dot" style="background:var(--done)"></span>已完成 2</em>
+      <em><span class="dot" style="background:var(--doing)"></span>进行中 1</em>
+      <em><span class="dot" style="background:var(--todo)"></span>待办 35</em>
+    </div>
+  </div>
+
+  <!-- ============ 第 0 期 ============ -->
+  <section class="phase p-doing">
+    <div class="phase-head">
+      <div class="pnum">0</div>
+      <div class="ptitle">基础环境<small>两台 ECS 能跑容器、GitLab 能登录、镜像仓库能推拉</small></div>
+      <div class="pcount">2 / 5</div>
+    </div>
+
+    <div class="task t-done">
+      <div class="tick"></div>
+      <div class="tbody"><div class="tname">两台 ECS 创建 + 安全组分端口</div>
+        <div class="tnote">CI 机 4C8 / 业务机 2C4，同 VPC 内网互通；8000/8080 只对本人 IP 开放</div></div>
+      <div class="badge b-done">已完成</div>
+    </div>
+
+    <div class="task t-done">
+      <div class="tick"></div>
+      <div class="tbody"><div class="tname">两台安装 Docker + compose 插件</div>
+        <div class="tnote">验收：<code>docker compose version</code> 输出 v2.x</div></div>
+      <div class="badge b-done">已完成</div>
+    </div>
+
+    <div class="task t-doing">
+      <div class="tick"></div>
+      <div class="tbody"><div class="tname">GitLab 启动并初始化</div>
+        <div class="tnote">验收：<code>curl -I :8000</code> 返回 302，网页能登录</div></div>
+      <div class="badge b-doing">进行中</div>
+    </div>
+
+    <div class="task t-todo">
+      <div class="tick"></div>
+      <div class="tbody"><div class="tname">两台配置 swap 兜底</div>
+        <div class="tnote">CI 机 4G / 业务机 2G，防构建时 OOM</div></div>
+      <div class="badge b-todo">待办</div>
+    </div>
+
+    <div class="task t-todo">
+      <div class="tick"></div>
+      <div class="tbody"><div class="tname">镜像仓库就绪</div>
+        <div class="tnote">registry:2（轻量）或 Harbor（完整）；两台配 insecure-registries</div></div>
+      <div class="badge b-todo">待办</div>
+    </div>
+  </section>
+
+  <!-- ============ 第 1 期 ============ -->
+  <section class="phase p-todo">
+    <div class="phase-head">
+      <div class="pnum">1</div>
+      <div class="ptitle">单机站跑通<small>业务机上线，数据完整，HTTPS 可访问 —— 这是后续所有部署的目标</small></div>
+      <div class="pcount">0 / 8</div>
+    </div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">代码推入 GitLab</div>
+        <div class="tnote">建空项目 → 本地 <code>git push gitlab public-release:main</code></div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">业务机 clone 代码</div>
+        <div class="tnote">走内网 <code>172.19.230.111:8000</code>；需给安全组加 8000 对 172.19.230.0/24 放行</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">写 .env（7 个键）</div>
+        <div class="tnote">MALL_SECRET / MYSQL_* / HTTP_PORT / APP_IMAGE；单机不需要 READ_HOSTS、UPLOADS_PEER</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">证书落到 /data/certs/jiayu</div>
+        <div class="tnote">缺证书 nginx 直接启动失败（不是警告）；privkey 权限 600</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">导入数据库并比对基线</div>
+        <div class="tnote">验收：<code>16 / 40 / 3 / 160</code> 四个数与备份一致</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">app 镜像就绪（首次构建）</div>
+        <div class="tnote">本地 <code>docker compose build app</code>，后续改为从仓库 pull</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">nginx 起 + HTTPS 验证</div>
+        <div class="tnote">单机需设 <code>UPSTREAM_FILE=upstream.conf</code>（默认指向双机内网 IP，单机不通）</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">验收：浏览器能登录并下单</div>
+        <div class="tnote">首页商品图正常、能登录、订单列表有 3 条</div></div>
+      <div class="badge b-todo">待办</div></div>
+  </section>
+
+  <!-- ============ 第 2 期 ============ -->
+  <section class="phase p-todo">
+    <div class="phase-head">
+      <div class="pnum">2</div>
+      <div class="ptitle">持续集成（CI）<small>MR 触发 → lint → 测试 → 构建 → 扫描 → 推仓库</small></div>
+      <div class="pcount">0 / 8</div>
+    </div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">main 分支保护 + MR 规则</div>
+        <div class="tnote">禁止直推 main；流水线全绿才允许合并（单人版的「评审」替代）</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Jenkins 安装 + 三个凭证</div>
+        <div class="tnote">gitlab-token / registry-cred / deploy-ssh-key；凭证不写进 Jenkinsfile</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Stage ①：Lint</div>
+        <div class="tnote">语法检查，几十秒内失败，快速反馈</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Stage ②：Test</div>
+        <div class="tnote">复用仓库现有的 <code>api-test.js</code> / <code>e2e.js</code>，这一步补的是「测试进流水线」而非「写测试」</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Stage ③：Build（sha tag）</div>
+        <div class="tnote">镜像名 <code>…/jiayu-mall:${GIT_COMMIT:0:7}</code>，禁止 latest</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Stage ④：Trivy 镜像扫描</div>
+        <div class="tnote">HIGH/CRITICAL 阻断；同时跑 <code>npm audit</code> 查依赖</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Stage ⑤：Push 到仓库</div>
+        <div class="tnote">验收：仓库里能看到 <code>jiayu-mall:&lt;sha&gt;</code>，且旧 tag 不被覆盖</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">webhook 自动触发</div>
+        <div class="tnote">GitLab Push 事件 → Jenkins；Secret token 两边一致</div></div>
+      <div class="badge b-todo">待办</div></div>
+  </section>
+
+  <!-- ============ 第 3 期 ============ -->
+  <section class="phase p-todo">
+    <div class="phase-head">
+      <div class="pnum">3</div>
+      <div class="ptitle">持续部署（CD）<small>健康检查、自动回滚、生产门禁、部署通知</small></div>
+      <div class="pcount">0 / 7</div>
+    </div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">业务机部署脚本 deploy.sh</div>
+        <div class="tnote">改 APP_IMAGE → compose pull → up -d → 健康检查，失败返回非 0</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Jenkins → 业务机 SSH 免密</div>
+        <div class="tnote">ed25519 密钥，公钥进 authorized_keys，私钥进 Jenkins 凭证</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Stage ⑥：部署 staging</div>
+        <div class="tnote">先打健康检查接口 <code>/api/health/ready</code>，通过才算成功</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">失败自动回滚到上一个 sha</div>
+        <div class="tnote">记录「上一个成功的 tag」，健康检查失败即回退；回滚不需要重新构建</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Stage ⑦：生产门禁（人工确认）</div>
+        <div class="tnote">Jenkins <code>input</code> 步骤，页面上点「确认部署」才继续 —— 等价于审批</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">Stage ⑧：钉钉通知</div>
+        <div class="tnote">成功/失败/回滚都推，带 commit 摘要、耗时、镜像 tag</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">★ 故意推坏镜像，验证自动回滚</div>
+        <div class="tnote">整条路线最重要的一次演练 —— 没验证过回滚的 CD 等于没有 CD</div></div>
+      <div class="badge b-todo">待办</div></div>
+  </section>
+
+  <!-- ============ 第 4 期 ============ -->
+  <section class="phase p-todo">
+    <div class="phase-head">
+      <div class="pnum">4</div>
+      <div class="ptitle">补齐标准件<small>数据库迁移、部署前备份、配置分环境、监控、DORA 记录</small></div>
+      <div class="pcount">0 / 6</div>
+    </div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">migrations 目录 + 顺序执行器</div>
+        <div class="tnote">编号 SQL + 已执行记录表，部署前自动执行未应用项</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">部署前自动备份</div>
+        <div class="tnote">复用现有 <code>scripts/backup.js</code>，落点 /opt/jiayu/backups/，保留 7 天</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">配置分环境</div>
+        <div class="tnote">.env.staging / .env.prod，同一镜像跨环境复用（一次构建多处部署）</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">密钥集中管理</div>
+        <div class="tnote">凭证进 Jenkins Credentials；.env 只放非敏感项；替换明文密码</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">单机版监控恢复</div>
+        <div class="tnote">Prometheus + node/mysqld exporter + 钉钉告警，单机精简版（不必三节点）</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">DORA 四指标记录表</div>
+        <div class="tnote">手工记：部署次数 / 前置时间 / 失败次数 / 恢复耗时。有数据才谈得上改进</div></div>
+      <div class="badge b-todo">待办</div></div>
+  </section>
+
+  <!-- ============ 第 5 期 ============ -->
+  <section class="phase p-todo">
+    <div class="phase-head">
+      <div class="pnum">5</div>
+      <div class="ptitle">进阶（可选）<small>做完前四期已经是完整故事，这期是加分项</small></div>
+      <div class="pcount">0 / 4</div>
+    </div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">蓝绿部署</div>
+        <div class="tnote">两套端口并行，切 nginx upstream，秒级切换与回退</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">多环境晋升</div>
+        <div class="tnote">dev → staging → prod 逐级，同一制品不重新构建</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">SBOM 生成</div>
+        <div class="tnote">syft 生成依赖清单，随镜像归档</div></div>
+      <div class="badge b-todo">待办</div></div>
+
+    <div class="task t-todo"><div class="tick"></div>
+      <div class="tbody"><div class="tname">镜像签名（cosign）</div>
+        <div class="tnote">验签后才允许部署，防供应链篡改</div></div>
+      <div class="badge b-todo">待办</div></div>
+  </section>
+
+  <footer>
+    <b>更新于</b> 2026-11-28 · <b>当前卡点</b> GitLab 初始化中，等待 <code>curl -I :8000</code> 返回 302<br>
+    <b>下一步</b> 第 1 期：代码推入 GitLab → 业务机 clone → 导数据 → 站点上线<br>
+    <b>详细命令</b> 见 <code>docs/ci-cd-plan.md</code>；<b>标准与差距分析</b> 见 <code>docs/cicd-standard.md</code>
+  </footer>
+
+</div>
+</body>
+</html>
